@@ -9,6 +9,7 @@
 | 平面转三维白模、家具与定制柜、室内体验 | [skills/plan-to-3d/SKILL.md](skills/plan-to-3d/SKILL.md) |
 | 已确认设计同步三维、固定机位出图与复核 | [skills/design-to-3d-sync/SKILL.md](skills/design-to-3d-sync/SKILL.md) |
 | 彩平图与室内效果图 | [skills/design-image-render/SKILL.md](skills/design-image-render/SKILL.md) |
+| 在图上补画构件、标记未识别内容、未识别清单 | [docs/annotation-canvas.md](docs/annotation-canvas.md) |
 | 改契约、存储或写入路径 | [docs/storage.md](docs/storage.md) |
 | 用打包版 CLI 做回归测试 | [docs/manual-test.md](docs/manual-test.md) |
 

@@ -192,16 +192,16 @@
 
 已落地：
 
-- [x] 底图描图：`space-trace/v1` 契约、`annotation.trace` 能力、`space trace save|list|review`、工作台「底图描图」面板（两点画墙、按来源着色、判无效）。
+- [x] 标注画布（0.8.x）：一张毫米坐标画布取代「底图描图」。多构件补画（墙/柱/门/窗）、`replaceHandle` 编辑、`remove` 只删自绘构件；吸附与正交、连续画墙、键入长度、撤销、草稿本地持久化；未识别清单（未标注图元聚类 / 低置信构件 / 待确认标记）与批量指派；`annotation.assign|mark|queue` 三个能力；`dataset.build` 重放描图记录，重建不再抹掉人工构件。见 [标注画布](annotation-canvas.md)。
 - [x] 来源与置信度：`provenance`（cadvec / ai / dxf / manual / import）+ `confidence`，低置信度（<0.8）在 studio 高亮并在 `trace review` 列出。
 - [x] DWG 转 DXF：`cad.convert` 调用 ODA / LibreDWG，产物落 `output/cad/`；实测 LibreDWG 输出 ezdxf 读不了，只作备选。
-- [x] PDF / 图片转底图：`cad.raster`（PyMuPDF）输出 `output/cad/underlay.png` 并给出 `mmPerPx`，studio 直接描图。
+- [x] PDF / 图片转底图：`cad.raster`（PyMuPDF）输出 `output/cad/underlay.png` 并给出 `mmPerPx`；画布把它当可选背景层（可开关、调透明度），标注本身不依赖它。
 
 待做：
 
 - [x] ~~`cad.vector`~~：规则识别已从 CLI 移除（识别归 AI）；`dataset build --model` 保留，用于导入 AI 产出的结构化草稿。`cadvec.py`/`cadsplit.py` 归档在 `src/legacy/`，不再由 `space` 调用。
 - [ ] 真实样本上的识别准确率评估（需要一份实际设计院 PDF/DXF）。
-- [ ] 房间与门窗进 `space-model/v1`（现在只有墙/柱/家具），studio 才能画/改房间。
+- [ ] 房间与点位进 `space-model/v1`（门窗、柱已经能画；房间先用标记表达）。
 - [ ] AI 提议的采集：把「图纸图片 → items JSON」做成可复用的 agent 流程（在环外跑模型，产物走 `annotation.trace`）。
 
 ## 未完成清单（截至 0.7.0）

@@ -8,31 +8,32 @@ space studio --project my-house/project.json --open
 
 只绑定 `127.0.0.1`，默认随机端口；`--port` 可固定端口。前端资源由 esbuild 在启动时打包，无需额外构建步骤。
 
-## 能力与阶段
+## 界面：三个面板
 
-界面按阶段组织，能力在代码里注册（`src/capabilities/index.mjs`）：
+工作台不做「能力浏览器」：能力表单、阶段侧栏和计划项都去掉了，只保留真正在浏览器里能完成、并且有冒烟覆盖的三件事：
 
-| 阶段 | 能力 | 读写 |
-|---|---|---|
-| 图纸 | `cad.inspect`、`cad.preview` | 写 `output/cad/` / 只读 |
-| 数据 | `dataset.build\|diff\|correct`、`annotation.confirm`、`program.check`、`model.validate` | 前两者写 `data/`，其余只读 |
-| 设计 | `design.create\|version\|fork\|confirm\|stale` | 写 `data/designs/` |
-| 三维 | `build.viewer`、`model.preview`、`model.convert` | 写 `output/` / 只读 |
-| 交付 | `doc.*`、`render.colorplan`、`bundle.export`、`deliver.snapshot` | 写 `output/` |
-
-**计划中**（契约已登记、不可执行，置灰显示并给出阻塞原因）：`doc.mep`、`doc.furniture`、`render.interior`。
-
-三个专用面板：
-
-- **几何索引**：按视口分页取图元（`/api/entities`），首屏不传整包；没建索引时给出重建命令。
+- **标注画布**（默认）：一张毫米坐标的画布，底图只是可选背景。工具：选择 / 画墙（连续、正交、键入长度）/ 柱 / 多边形 / 门 / 窗 / 标记 / 判无效；吸附端点、交点、中点、垂足、轴向；右侧抽屉是属性、未识别清单与图层。图层里有一份构件类别图例：颜色、中文名、数量。点一行隐藏/显示同类图元，悬停一行把同类高亮、其余压暗——这是「构件核对」的替代。底图可开关、调透明度；底图与线稿对不上时点「底图对齐到图元」（只影响显示，不改项目数据）。草稿存本地，保存才写项目。
+  没有数据集时进入**只读浏览**：照样画底图与图元，点线可在「属性」里指派构件类别；补画与标记会提示先运行 `space dataset build`。
 - **确认清单**：逐项确认数据集里的假设值，必须写依据，可判为无效。
-- **能力表单**：参数控件由 `params[].type` 生成（text / path / output / select / number / boolean），执行结果与日志在下方面板。
+- **几何索引**：按视口分页取图元（`/api/entities`），没建索引时给出重建命令。
 
-`build.viewer` 复用 CLI 的构建实现；`model.preview` 与白模共用同一个 three.js 舞台。插件能力加载后出现在同一侧边栏（带 `⊕` 标记）。
+画布的图元几何走 `GET /api/geometry?project=…&path=…&box=…`（服务端视口过滤 + 进程内缓存），
+不会整包加载 `output/cad/source.json`；`path` 可指向 `output/cad/source.json` 或老项目的 `output/cad/source/source.json`。构件改判统一走 `annotation.assign`，宿主不再自己写盘。
+
+图纸导入、识别、三维、出图、交付这些能力仍然存在，但**只在 CLI 里用**：
+
+```sh
+space cap list                # 已实现 + 计划中，带参数与副作用
+space cap run cad.inspect --project p --dxf source/drawings/plan.dxf
+space dataset build --project p --source output/cad/source.json --id d1 --confirm
+space build --project p --viewer drawing
+```
+
+这样工作台不用假装能执行需要 Python / Blender / Chrome 的任务，也不会把「计划中」的功能摆在用户面前。
 
 ## 新增一个能力
 
-能力写在自己的域文件里（`src/capabilities/<域>.mjs`），在 `index.mjs` 加一行展开；界面与 CLI 自动出现。
+能力写在自己的域文件里（`src/capabilities/<域>.mjs`），在 `index.mjs` 加一行展开；CLI 与 `/api/run` 自动出现，工作台不会自动长表单（需要专用面板时单独接）。
 
 ```js
 {
@@ -55,12 +56,12 @@ space studio --project my-house/project.json --open
 }
 ```
 
-`space capabilities --check` 会校验字段与错误码。只有契约、还没实现的写在 `PLANNED_CAPABILITIES`（`src/contracts/capability.mjs`），两端显示为置灰。
+`space capabilities --check` 会校验字段与错误码。只有契约、还没实现的写在 `PLANNED_CAPABILITIES`（`src/contracts/capability.mjs`），CLI 显示为「未实现」并给出阻塞原因。
 
 约定：
 
-- `run` 是唯一实现，CLI 命令与工作台都调它；不要在前端重写业务逻辑。
-- 参数用 `params` 描述，CLI 与表单同源；`path`/`output` 类型在界面上从项目文件里选择。
+- `run` 是唯一实现，CLI 与画布都调它；不要在前端重写业务逻辑。
+- 参数用 `params` 描述，CLI 与 `/api/run` 同源；`path`/`output` 类型在 CLI 里就是项目内路径。
 - 只写 `output/`；需要改 `data/` 的能力必须先单独设计确认步骤。
 - 新增能力要补 `tests/studio.test.mjs` 的注册表断言和一个无头调用用例。
 
@@ -73,10 +74,9 @@ space studio --project my-house/project.json --open
 
 ## 已知限制
 
-- 压缩模型（Draco / KTX2 / MeshOpt）尚未接入解码器；Blender 导出时请关闭压缩，或等后续版本。
-- Blender 转换按场景整体导出，不处理多相机、灯光预设和动画分段。
-- CAD 源图预览是索引结果的快速核对，复杂文字排版仍以原 CAD 为准。
-- 大模型（>200MB）没有分块加载，加载期间界面会等待。
+- 工作台不执行需要外部依赖的能力（Python / Blender / Chrome），这些只能走 CLI。
+- 画布的图元层一次最多取 5000 条折线；超出时截断并提示放大查看。
+- 标注画布没有房间对象：房间先用标记表达。
 
 ## 验证
 

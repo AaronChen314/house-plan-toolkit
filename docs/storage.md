@@ -284,44 +284,66 @@ space cap run <id> --project p [--<参数> 值 ...]
 
 ### 工作台
 
-`/api/capabilities` 返回 `{stages, capabilities, planned}`。界面按同一份登记渲染：
+`/api/capabilities` 返回 `{stages, capabilities, planned}`，`/api/run` 按同一份登记执行（计划项返回同一个错误码）。
+工作台**不再**按这份登记渲染表单：界面只保留标注画布、确认清单、几何索引三个专用面板，
+其余能力在 CLI（`space cap run` / 各域命令）里用。这样不会把需要 Python / Blender / 计划中的能力摆进浏览器。
 
-- 已实现：出表单与「执行」按钮，参数控件按 `type` 生成；
-- 计划中：侧边栏置灰带「·」，点进去只有说明与 `blockedBy`，**不渲染执行按钮**；
-- 运行接口对计划项返回同一个错误码，两端说法一致。
+## 标注画布（人工修正与未识别清单）
 
-## 底图描图（人工修正）
+识别不准、识别不出、图纸本身缺失的构件，由人在**一张毫米坐标的画布**上补齐或标记。
+坐标永远是模型毫米，底图只是可选背景；没有 PNG 也能标注。
+产品需求与交互见 [标注画布](annotation-canvas.md)，实现细节见 [技术方案](annotation-canvas-tech.md)。
 
-识别不准或识别不出的构件，由人在底图上画出来，写进数据集模型。
+### 契约与数据
 
-- **契约** `src/contracts/tracing.mjs`：`space-trace/v1`。底图 = `{file, mmPerPx, origin, rotationDeg}`（图片左上角对应的模型毫米坐标）；描图项 = `wall`（中心线两点 + 墙厚）或 `invalid`（判无效的 handle）。
-- **纯函数** `src/domain/tracing.mjs`：像素→毫米变换、中心线→墙体多边形、合并进楼层（同一面墙由几何推导 handle，重复提交是覆盖而不是新增）。
-- **能力** `annotation.trace`（`write:data`）：读数据集与模型 → 归一化 → 合并 → 校验 → 写回模型并在数据集里追加一条 `traces` 记录（操作者、时间、底图、数量）。**必须带操作者**，人工改动要能追溯。
-- **工作台**：`底图描图` 面板。选底图、调 `mm/像素` 与原点、点两下画一面墙、保存；比例不准时改数字重新画即可。
-- **CLI**：`space trace save --project … --dataset … --file items.json --actor 名字`，`space trace list`。
+| 文件 | schema | 内容 |
+|---|---|---|
+| `src/contracts/tracing.mjs` | `space-trace/v1` | 标注项：`wall` / `column` / `door` / `window` / `invalid` / `remove`；`replaceHandle` 表示编辑已提交构件；每条可带 `basis`、`sourceHandles`、`provenance`、`confidence` |
+| `src/contracts/markup.mjs` | `space-marks/v1` | 待确认标记：`MK-n`、`open / resolved / dismissed`、形状（矩形/多边形，毫米）、说明与依据；解决时必须写去向与依据 |
+| `src/contracts/components.mjs` | `cad-components/v1` | 图元 → 构件类别；`ignored` 是「不是构件」的保留类别，由能力自动补登记 |
 
-### 构件标注（类别与颜色都由项目数据定义）
+- 坐标约定：模型平面 **x 向右、y 向下**（`cad-source` 的 read.py 就是 `x=CAD.x`、`y=-CAD.y`），图片也是 y 向下，所以像素换算**不翻 y**：
+  `model = origin + R(rotationDeg)·(px × mmPerPx, py × mmPerPx)`。
+  `underlay.origin` 是**图片左上角**在模型里的坐标；DXF 出底图时 `raster.py` 写 `[minx, -maxy]`。
+- 墙 handle 沿用 `TR-<几何摘要>`（已有数据靠它幂等覆盖）；柱/门/窗是 `TR-C/D/K-…`，同样由几何决定。
+- `remove` 只允许删除 `provenance: manual` 的自绘构件；识别结果（AI / cadvec / dxf）只能 `invalid`，保留原始主张。
 
-`data/cad/components.json`（`cad-components/v1`）是「图元 → 构件」的唯一来源：
+### 能力
 
-| 字段 | 含义 |
-|---|---|
-| `kinds` | 本项目用到的构件类别：`label`（中文名）、`color`（#rrggbb）、`basis`（默认判定依据）、`group`（structural / auxiliary） |
-| `assignments` | 图元 id → `{kind, basis?, provenance, confidence?}`；`provenance` 只认 manual / ai / rule / import |
+| 能力 | 副作用 | 说明 |
+|---|---|---|
+| `annotation.trace` | `write:data` | 多构件补画；写模型与 `dataset.traces`（含 `items`，供重建重放）；门窗默认值写进 `dataset.assumptions`（`basis: trace-default`）；支持 `dryRun` |
+| `annotation.assign` | `write:data` | 单条或批量指派构件类别；必须带 `basis` 与 `actor`；源索引哈希变化时拒绝（张冠李戴保护） |
+| `annotation.mark` | `write:data` | 标记 `add / resolve / dismiss / reopen`；解决与忽略必须写依据，忽略必须写原因 |
+| `annotation.queue` | `none` | 只读聚合三源：未标注图元（按邻近聚类）、低置信度构件或 AI 提议（< 0.8）、未处理标记 |
 
-工具里没有内置类别表：换一家设计院就换一份约定，改约定是改数据（`space components kinds --add`），不是改代码。
-CLI 只校验「kind 必须在 kinds 里、id 必须在图元索引里」；studio 只按 `kinds[].color` 上色，
-没标注的图元显示为「未标注」，不从图层名猜构件。
+```sh
+space trace save --project P --dataset d1 --file items.json --actor 名字   # 支持墙/柱/门/窗/invalid/remove
+space annotation assign --project P --dataset d1 --file assignments.json --actor 名字 --basis "CAD 图元 H12–H19"
+space annotation mark add --project P --dataset d1 --file marks.json --actor 名字 --note "右上角看不懂"
+space annotation mark resolve --project P --dataset d1 --file resolved.json --actor 名字 --basis "现场实测"
+space annotation queue --project P --dataset d1 [--json]
+```
 
-### 识别不在 CLI 里
+### 重建与追溯
 
-CLI **不做语义识别**：不猜墙、不判断门窗类型。它只做四件事——格式准备（DWG→DXF、PDF/图片→底图）、
-图元索引（`cad.inspect`，只保留图层/文字/几何，不解释含义；默认展开顶层块，嵌套块只留引用，深度≤1、总量≤2 万）。
-工作台「构件核对」只显示 `data/cad/components.json` 里的标注，没有标注就显示「未标注」。
-识别规则不写进脚本：图纸怎么读、什么颜色代表什么，都写在 [cad-conventions](cad-conventions.md) 里给人和 AI 看。
+- **`dataset.build` 重放描图记录**：`dataset.traces[].items` 按时间顺序重新合并进新模型，
+  人工补画的墙/柱/门/窗不会因为一次重新导入而消失；单条重放失败只跳过该条并记日志，
+  重放后的模型仍会整体校验（不合法就拒绝重建，不写坏数据）。
+  升级前的 `traces` 没有 `items`（只有摘要），那部分人工构件无法重放，只能在重建后重新补画。
+- **人工假设不会被重建冲掉**：`basis !== 'preview'` 且构件仍存在的假设（例如描图默认门高）保留。
+- `annotation.confirm` 的 `objectExists` 现在也认模型里的墙/柱/门/窗（`handle|id`、`楼层:id`），
+  描图构件终于能确认「门高 2100」这类值。
 
-历史上的规则识别脚本（`cadvec.py`、`cadsplit.py`、`analyze.py` 等）已从 `space run` 清单移出，
-文件保留在 `src/legacy/scripts/` 供参考，不再是产品路径。图纸怎么读交给 AI。
+### 工作台
+
+- 面板：**标注画布**（打开项目即进入）。数据集、楼层、底图透明度、操作者在顶部；另有「确认清单」「几何索引」两个专用面板，其余能力走 CLI。
+- 工具：选择 / 画墙（连续、正交、键入长度）/ 柱 / 多边形 / 门 / 窗 / 标记 / 判无效；`Esc` 逐级退出。
+- 吸附：端点 > 交点 > 中点 > 垂足 > 线上 > 轴向 > 网格；阈值按屏幕 10px 换算，`Alt` 关闭。
+- 右侧抽屉：属性（尺寸、来源、依据、转草稿编辑）、未识别清单（定位 / 批量指派 / 标记解决）、图层。
+- 草稿存在本地（`localStorage`，按 项目+数据集+楼层），保存才经能力写入项目；冲突时保留草稿提示重载。
+- 图元几何走 `GET /api/geometry?project=…&path=…&box=…`（服务端视口过滤 + 进程内缓存），不整包传 `source.json`；`path` 默认 `output/cad/source.json`，老项目的 `output/cad/source/source.json` 也认；
+  `/api/entities`（索引包围盒）仍用于「几何索引」面板。
 
 ### AI 识别怎么接（主路径）
 
@@ -329,7 +351,7 @@ CLI **不做感知**：看懂图纸是模型的事，CLI 负责给任务单、�
 
 ```sh
 space trace brief --project <project.json> --dataset d1        # 给 AI 的任务单
-#   → 底图绝对路径、mmPerPx、origin、已有实体计数、items 形状、提交命令与规则
+#   → 底图路径与像素尺寸、mmPerPx、origin、rotationDeg、已有实体计数、items 形状、提交命令与规则
 
 space trace save --project <project.json> --dataset d1 \
   --file items.json --actor <操作者> --provenance ai --dry-run  # 只校验
@@ -337,14 +359,13 @@ space trace save ... --provenance ai                           # 校验并写盘
 space trace review --project <project.json> --dataset d1        # 按来源统计 + 低置信度清单
 ```
 
-- 模型在环外看图（本地或任意模型），输出 `items[]`：`{kind:'wall', from:[x,y], to:[x,y], thicknessMm, provenance:'ai', confidence}`；不确定就用 `kind:'invalid'` 否定已有实体。
-- 坐标是毫米：`model = origin + pixel × mmPerPx`（`trace brief` 里给全）。
+- AI 输出 `items[]`：墙/柱/门/窗都用毫米坐标；不确定就用 `kind:'invalid'` 否定已有实体。
+- 底图像素按 `model = origin + R(rot)·(px×k, py×k)` 换算；基准不一致时画布里有「底图对齐到图元」。
 - `--dry-run` 只跑契约校验，不会写坏数据；写盘后每条记录留操作者、时间、底图与来源分布。
-- studio 里 AI 墙用虚线画、低置信度起点画红点，人工可判无效或补画。
 
-### PDF / 扫描件 → 底图
+### 底图（可选）
 
-`cad.raster`（`src/cad/raster.py`）把 PDF / 图片 / **DXF** 栅格化成 `output/cad/underlay.png`，并写 `output/cad/underlay.json`（`mmPerPx` 与原点）。PDF 与图片用 PyMuPDF 渲染；DXF 用 ezdxf 取折线自己画（1 像素 = 4mm，原点=DWG 坐标最小值），这样 DWG/DXF 也能给 AI 看。studio 与 `trace brief` 都读这份元数据对齐。只渲染不识别——识别交给 AI 提议或人工描图。源文件必须在项目内（例如 `source/drawings/`），越界路径会被存储层拒绝。
+`cad.raster`（`src/cad/raster.py`）把 PDF / 图片 / **DXF** 栅格化成 `output/cad/underlay.png`，并写 `output/cad/underlay.json`（`mmPerPx`、`origin`、宽高）。PDF 与图片用 PyMuPDF 渲染；DXF 用 ezdxf 取折线自己画（1 像素 = 4mm，y 轴翻转后原点取 DWG 坐标最小值）。画布读这份元数据摆位，可开关、调透明度；比例不准时用两点校准。只渲染不识别——识别交给 AI 提议或人工补画。
 
 ### DWG 转 DXF
 
@@ -361,18 +382,17 @@ space trace review --project <project.json> --dataset d1        # 按来源统�
 
 自动识别（脚本或 AI）产出的是**提议**，不是结论：
 
-- 描图项带 `provenance`（`cadvec` / `ai` / `dxf` / `manual` / `import`）与可选 `confidence`（0–1）。
-- `LOW_CONFIDENCE = 0.8`：低于它的墙在 studio 里画虚线红，视为待核对。
-- `space trace review --project … --dataset …` 按来源统计，并列出低置信度的墙。
-- studio「底图描图」面板会画出模型里已有的墙（manual 蓝 / ai 橙 / cadvec 紫），切到「判为无效」后点一面墙即可标记，保存后带 handle 写进数据集。
-
-AI 在环外：模型看图纸输出 `items` JSON（或直接调 `annotation.trace`），工具包只负责校验、合并、记录来源与置信度。数据不出机器，也不需要把模型密钥放进 CLI。
+- 标注项带 `provenance`（`cadvec` / `ai` / `dxf` / `manual` / `import`）与可选 `confidence`（0–1）。
+- `LOW_CONFIDENCE = 0.8`：低于它的构件在画布上画虚线并在起点标红点，`space trace review` 也会列出。
+- 编辑已提交的构件用 `replaceHandle` 替换，不会在旁边多出一条；修改 AI 构件时来源仍记 `ai`。
+- 只有人工画的构件可以删除；识别结果只能判无效，原始主张留在记录里。
+- 批量指派类别必须写依据；数据集里的数值确认仍然一次一条、必须写依据——不做「一键全通过」。
 
 边界：
 
-- 现在只收**墙**。房间、门窗、点位还没进 `space-model/v1`，等数据契约确定后再加。
-- 底图必须是项目内的图片（PDF 先渲染成 PNG）；比例与原点自动识别会有误差，界面上可手调。
-- `cad.vec`（PDF/DXF 识别）还没接成能力，见 [实现计划](roadmap.md) 的 M6 候选。
+- 房间与点位还没进 `space-model/v1`：房间先用标记表达，等数据契约确定后再加。
+- 底图比例与原点会有误差：画布提供两点校准，不承诺自动精确。
+- 家具与区域不补画进模型：家具是设计选择，不是图纸事实。
 
 ## 施工图与交付清单（M3 契约）
 

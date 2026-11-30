@@ -149,19 +149,25 @@ $S trace review --project project.json --dataset d1        # 按来源统计，�
 
 **预期**：`--dry-run` 只报校验结果不写盘；写盘后 `trace review` 显示 `ai N`，`confidence < 0.8` 的墙被列出；studio 里 AI 墙虚线、低置信度红点。
 
-## 4.4.1 构件核对（每条线带类型）
+## 4.4.1 构件指派（类别由项目数据定义）
 
-`space cap run cad.inspect --project <project.json> --dxf <dxf> --out output/cad/source` 之后，
-工作台 →「构件核对」：每条线按图层名与图元类型归到构件类别（墙/门/窗/梁/楼板/楼梯/洞口/柱/
-尺寸/文字/填充/其他），带计数与勾选过滤，点线可看 handle、图层、判定依据与置信度。
+`space cap run cad.inspect --project <project.json> --dxf <dxf> --out output/cad` 之后，
+工作台 →「标注画布」：
 
-**预期**：类型过滤栏出现中文构件名与数量；勾掉某类后画布上对应线条消失；
-点任意一条线，底部显示 `{"handle":"…","type":"LINE","layer":"…","category":"wall","basis":"layer","confidence":0.85}`。
+- 图元层画出解析结果，按 `data/cad/components.json` 的 `kinds[].color` 上色；没有标注显示「未标注」。
+- 点一条线 → 右侧「属性」显示 handle、图层、当前类别与依据；选类别 + 填依据 → 指派。
+- 批量：右侧「未识别」按区域列出未标注图元，勾选 → 选类别 → 填依据 → 指派（写回 `components.json`）。
+- 类别的中文名、颜色、判定依据都写在项目数据里；工具不内置类别表，也不从图层名猜构件。
 
-图层 0 上的线条没有语义，会归到「其他」——这不是漏判，而是文件本身没写。
-要变成墙/门，走 AI 提议或手工描图，见 4.5 / 4.6。
+**预期**：指派后该线在画布上换色；`data/cad/components.json` 出现 `assignments` 记录（带依据与来源）；
+`space annotation queue --project … --dataset …` 的未标注计数下降。
 
-## 4.5 PDF / 截图 → 底图 → 描图
+**负向**：不填依据不能指派；不在图元索引里的 id、不在 `kinds` 里的类别都会被拒。
+
+图层 0 上的线条没有语义，会一直是「未标注」——这不是漏判，而是文件本身没写。
+要变成墙/门，走 AI 提议或标注画布补画，见 4.5 / 4.6。
+
+## 4.5 PDF / 截图 → 底图（可选）
 
 ```sh
 # 图纸放进项目（存储层不允许项目外路径）
@@ -171,33 +177,48 @@ $S cap run cad.raster --project project.json --source source/drawings/20260101-p
 
 **预期**：`底图已生成：output/cad/underlay.png（1653×1170，200dpi，1 像素 = 0.127 mm）`。
 
-打开工作台 →「底图描图」→ 选 `output/cad/underlay.png` → `mm/像素` 填上一步输出的值（200dpi 即 0.127；1:100 出图的 PDF 若按纸面比例画，可用图纸比例换算）→ 点两下画一面墙 → 保存。
+打开工作台 →「标注画布」→ 顶部「图层」里可开关底图并调透明度；`mm/像素`、原点、旋转从 `underlay.json` 读入。
+没有底图也可以直接标注：坐标永远是模型毫米，底图只是背景。
 
-## 4.6 底图描图（命令行）
+**验证（画布）**：
+
+- 按 `W`，在空白处点起点、再点终点（拖到一半按 `Shift` 试正交；键入数字再回车试精确长度）。
+- 状态栏出现「草稿 N 未保存」；`Ctrl+Z` 能撤销；按 `F` 回到全图。
+- 右侧「未识别 N」里列出未标注图元的区域；点「定位」会飞过去。
+- 填操作者后点「保存」，提示「标注已合并 · ground：新增 …」；`data/datasets/<id>/model.json` 里出现对应构件。
+
+## 4.6 标注与未识别清单（命令行）
 
 以下为不开工作台时的等价路径。
 
-先准备一张底图：把 PDF 渲染成 PNG，或在项目里放任意平面截图。
-
 ```sh
-# 示例：把合成示例的白模截一张图当底图（也可以用真图纸渲染）
-mkdir -p output/cad && cp "$PKG/examples/two-level/output/browser-check/full-model.png" output/cad/underlay.png 2>/dev/null || true
-```
-
-```sh
-cat > items.json <<'EOF'
-[{"kind":"wall","from":[0,0],"to":[6000,0],"thicknessMm":200}]
-EOF
-$S trace save --project project.json --dataset d1 --file items.json --actor 你的名字 \
-  --underlay '{"file":"output/cad/underlay.png","mmPerPx":12.5,"origin":[0,0]}'
+cat > items.json <<'JSON'
+[{"kind":"wall","from":[0,0],"to":[6000,0],"thicknessMm":200},
+ {"kind":"door","from":[1000,0],"to":[1900,0],"thicknessMm":200,"heightMm":2100}]
+JSON
+$S trace save --project project.json --dataset d1 --file items.json --actor 你的名字
 $S trace list --project project.json --dataset d1
+$S trace review --project project.json --dataset d1
 ```
 
-**预期**：`描图已合并 · ground：新增 1 面墙`；再跑一次变成「更新 1 面」，墙数不增加；`trace list` 每次留一条记录。
+**预期**：`标注已合并 · ground：新增 1 面墙、1 个门`；再跑一次变成「更新 1 面墙、1 个门」，数量不增加；
+`trace list` 每次留一条记录；`trace review` 按来源统计构件。
 
-工作台里同样能做：`底图描图` 面板 → 选底图 → 调 `mm/像素` 与原点 → 点两下画墙 → 保存。
+```sh
+# 指派图元类别（批量，必须写依据）
+echo '{"E1":"wall","E2":"wall","E3":"ignored"}' > assign.json
+$S annotation assign --project project.json --dataset d1 --file assign.json --actor 你的名字 --basis "CAD 图元 H1–H3"
 
-**负向**：不带 `--actor` 应被拒（人工改动必须可追溯）。
+# 圈一处看不懂的地方，再看未识别清单
+echo '[{"floor":"ground","shape":{"kind":"rect","ring":[[0,0],[1200,0],[1200,800],[0,800]]},"note":"这里是什么？"}]' > marks.json
+$S annotation mark add --project project.json --dataset d1 --file marks.json --actor 你的名字 --basis "图纸右上角"
+$S annotation queue --project project.json --dataset d1
+```
+
+**预期**：`annotation queue` 显示未标注 / 低置信 / 待确认三段计数；`--json` 可导出明细。
+`dataset build` 重建后，上面补画的墙与门仍在（描图记录会重放）。
+
+**负向**：不带 `--actor` 应被拒（人工改动必须可追溯）；`annotation assign` 不带 `--basis` 也应被拒。
 
 ### 4.7 DWG 与 AI 提议（可选）
 
