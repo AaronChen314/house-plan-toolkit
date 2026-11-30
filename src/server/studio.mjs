@@ -7,10 +7,9 @@ import {build} from 'esbuild';
 import {ROOT} from '../root.mjs';
 import {initPlugins, listCapabilities, listPlanned, pluginSummary, runCapability, projectOverview, STAGES, resolveInside} from '../capabilities/index.mjs';
 import {pluginsEnabled} from '../contracts/plugins.mjs';
-import crypto from 'node:crypto';
 import {openStore} from '../store/index.mjs';
-import {componentsDoc, validateComponents, summarize, kindLabel} from '../contracts/components.mjs';
 import {queryIndex, statIndexFor} from '../indexer/build.mjs';
+import {geometryFor, inBox} from '../indexer/geometry.mjs';
 import {queryProblems} from '../contracts/index-query.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -115,34 +114,44 @@ export async function startStudio({project, port = 0, host = '127.0.0.1'} = {}) 
         return send(res, 200, JSON.stringify(await queryIndex(store, query)));
       }
 
-      // 构件核对：改一条图元的构件类别，立刻写回 data/cad/components.json。
+      // 视口几何：画布要折线点，索引只有包围盒，所以从 cad-source 读并做进程内缓存。
+      if (req.method === 'GET' && p === '/api/geometry') {
+        const file = url.searchParams.get('project');
+        if (!file) return send(res, 400, JSON.stringify({error: '缺少 project'}));
+        const rawBox = url.searchParams.get('box');
+        const box = rawBox ? rawBox.split(',').map(v => Number(v.trim())) : null;
+        if (box && (box.length !== 4 || box.some(v => !Number.isFinite(v)))) {
+          return send(res, 400, JSON.stringify({error: 'box 需要 minx,miny,maxx,maxy'}));
+        }
+        const limit = Math.max(1, Math.min(5000, Number(url.searchParams.get('limit')) || 2000));
+        // 允许指定哪个 cad-source：老项目把索引放在 output/cad/source/source.json。
+        const rel = url.searchParams.get('path') || 'output/cad/source.json';
+        if (!rel.startsWith('output/') || rel.includes('..')) {
+          return send(res, 400, JSON.stringify({error: 'path 必须是项目 output/ 下的路径'}));
+        }
+        const store = openStore(path.resolve(file));
+        const geom = await geometryFor(store, rel);
+        if (!geom.available) return send(res, 200, JSON.stringify({available: false, reason: geom.reason, rows: [], total: 0, bounds: null}));
+        if (!box) return send(res, 200, JSON.stringify({available: true, rows: [], total: geom.total, bounds: geom.bounds, truncated: false}));
+        const page = inBox(geom.entities, box, limit);
+        return send(res, 200, JSON.stringify({available: true, bounds: geom.bounds, total: page.total, truncated: page.truncated, rows: page.rows}));
+      }
+
+      // 构件核对：单条或批量改判都走 annotation.assign 能力，宿主不再自己拼写盘。
       if (req.method === 'POST' && p === '/api/components') {
         const body = await readJsonBody(req);
-        if (!body.project || !body.id || !body.kind) return send(res, 400, JSON.stringify({error: '缺少 project / id / kind'}));
+        const ids = Array.isArray(body.ids) ? body.ids : body.id ? [body.id] : [];
+        if (!body.project || !ids.length || !body.kind) return send(res, 400, JSON.stringify({error: '缺少 project / id(ids) / kind'}));
         try {
-          const store = openStore(path.resolve(body.project));
-          const target = 'data/cad/components.json';
-          const sourceRel = 'output/cad/source/source.json';
-          if (!store.exists(sourceRel)) throw new Error('还没有图元索引：先跑 cad.inspect');
-          const ids = store.readJson(sourceRel).entities.map(e => e.id);
-          if (!ids.includes(body.id)) throw new Error(`图元索引里没有 ${body.id}`);
-          const sourceSha = crypto.createHash('sha256').update(store.readBuffer(sourceRel)).digest('hex');
-          const doc = store.exists(target) ? store.readJson(target) : componentsDoc({sourceSha256: sourceSha});
-          if (doc.source?.sha256 && doc.source.sha256 !== sourceSha) {
-            throw new Error('构件标注对应的图元索引已变（源文件或解析版本变了）：先重新导入，避免张冠李戴');
-          }
-          doc.assignments = doc.assignments || {};
-          if (!doc.kinds?.[body.kind]) throw new Error(`构件类别 ${body.kind} 不在本项目的 kinds 里`);
-          doc.assignments[body.id] = {kind: body.kind, provenance: body.provenance || 'manual', basis: body.basis || doc.kinds[body.kind].basis || '人工改判'};
-          const problems = validateComponents(doc, {entityIds: ids});
-          if (problems.length) throw new Error(problems[0]);
-          store.writeData(target, JSON.stringify(doc, null, 2), {
-            kind: 'cad-components',
-            note: `构件改判 ${body.id} → ${body.kind}`,
-            baseHash: store.exists(target) ? store.hashOf(target) : null,
-            confirm: true
+          const assignments = Object.fromEntries(ids.map(id => [id, body.kind]));
+          const r = await runCapability({
+            project: path.resolve(body.project), capability: 'annotation.assign',
+            params: {
+              dataset: body.dataset, assignments, actor: body.actor || 'studio',
+              basis: body.basis || 'studio 构件核对改判', provenance: body.provenance || 'manual'
+            }
           });
-          return send(res, 200, JSON.stringify({ok: true, label: kindLabel(doc, body.kind), counts: summarize(doc)}));
+          return send(res, 200, JSON.stringify({ok: true, label: body.kind, counts: r.data?.counts || {}}));
         } catch (e) {
           return send(res, 200, JSON.stringify({ok: false, error: e.message}));
         }

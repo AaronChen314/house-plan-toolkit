@@ -4,8 +4,15 @@ import {fail} from '../contracts/errors.mjs';
 import {datasetFile, designVersionFile} from '../contracts/graph.mjs';
 import {DATASET_SCHEMA, DESIGN_SCHEMA, emptyDataset, validateDataset} from '../contracts/datasets.mjs';
 import {diffRecords, matchesChanged} from '../domain/datasets.mjs';
-import {mergeTrace, traceSummary} from '../domain/tracing.mjs';
-import {traceItem, traceRecord, traceSpec, validateTraceSpec} from '../contracts/tracing.mjs';
+import {mergeTrace, traceSummary, traceId, doorFromWall, windowFootprint} from '../domain/tracing.mjs';
+import {
+  DOOR_DEFAULT_HEIGHT, WINDOW_DEFAULTS, traceItem, traceRecord, traceSpec, validateTraceSpec
+} from '../contracts/tracing.mjs';
+import {
+  MARKS_SCHEMA, MARK_STATUS, emptyMarks, markItem, nextMarkId, reopenMark, resolveMark, validateMarks
+} from '../contracts/markup.mjs';
+import {countBySource, queueItems} from '../domain/markup.mjs';
+import {componentsDoc, kindLabel, summarize as summarizeComponents, validateComponents} from '../contracts/components.mjs';
 import {impactOf} from '../domain/graph.mjs';
 import {prepareModel, validateModel} from '../domain/model.mjs';
 
@@ -43,6 +50,15 @@ function readDataset(ctx, id) {
     throw fail('E_DATA_SCHEMA', `需要 space-dataset/v1，读到 ${data?.schema}：${rel}`, {id, file: rel});
   }
   return data;
+}
+
+// 图元索引的位置：默认 output/cad/source.json；老项目可能放在 output/cad/source/source.json。
+function findSourceRel(ctx) {
+  for (const rel of ['output/cad/source.json', 'output/cad/source/source.json']) {
+    if (ctx.store.exists(rel)) return rel;
+  }
+  const files = Object.keys(ctx.store.files().files || {});
+  return files.find(f => /^output\/.*source\.json$/.test(f)) || null;
 }
 
 function readSource(ctx, source) {
@@ -169,11 +185,11 @@ function coerceAnnotationValue(value) {
   return Number.isFinite(n) ? n : text;
 }
 
-// 确认记录的 object 可能是楼层 id、图元 handle，或「楼层:类别:序号」。
+// 确认记录的 object 可以是楼层 id、图元 handle，或模型里的墙/柱/门/窗（handle 或 id）。
+// 描图补出来的构件必须能被确认，否则「门高 2100 待确认」永远没有下文。
 function objectExists(model, key) {
-  const floors = model.floors || [];
   const all = new Set();
-  for (const f of floors) {
+  for (const f of model.floors || []) {
     all.add(f.id);
     for (const t of f.trace || []) {
       const id = t.handle ?? t.id ?? null;
@@ -181,9 +197,57 @@ function objectExists(model, key) {
       all.add(id);
       all.add(`${f.id}:${id}`);
     }
+    for (const key of ['walls', 'columns', 'doors', 'windowOpenings']) {
+      for (const entity of f[key] || []) {
+        const id = entity.handle ?? entity.id ?? null;
+        if (!id) continue;
+        all.add(id);
+        all.add(`${f.id}:${id}`);
+      }
+    }
   }
   if (all.has(key)) return true;
   return String(key).split(':').some(part => all.has(part));
+}
+
+// 描图记录即重放源：重建数据集时按时间顺序重放人工/识别写入的构件。
+// 重放失败只跳过该条并记日志：历史记录里可能引用了已经不存在的构件。
+function replayTraces(model, traces = [], log = () => {}) {
+  let next = model;
+  for (const t of traces) {
+    const items = Array.isArray(t?.items) ? t.items : [];
+    if (!items.length) continue;
+    try {
+      next = mergeTrace(next, {floor: t.floor, items, actor: t.actor || 'trace', at: t.at || null}).model;
+    } catch (e) {
+      log(`跳过一条无法重放的描图记录（${t.at || '无时间'}）：${e.message}`);
+    }
+  }
+  return next;
+}
+
+// 描图默认值不是图纸事实：写进假设，等人在确认清单里点头。
+function traceAssumptions(items, actor) {
+  const out = [];
+  for (const item of items) {
+    if (item.kind === 'door' && item.heightMm === DOOR_DEFAULT_HEIGHT) {
+      const geometry = doorFromWall(item);
+      const id = item.replaceHandle || traceId('door', [geometry.hinge, geometry.closedEnd], item.hinge);
+      out.push({object: id, field: 'heightMm', value: item.heightMm, basis: 'trace-default', note: `描图默认门高（${actor}），待确认`});
+    }
+    if (item.kind === 'window') {
+      const id = item.replaceHandle || traceId('window', [item.from, item.to]);
+      if (item.sillMm === WINDOW_DEFAULTS.sillMm) out.push({object: id, field: 'sillMm', value: item.sillMm, basis: 'trace-default', note: `描图默认窗台高（${actor}），待确认`});
+      if (item.headMm === WINDOW_DEFAULTS.headMm) out.push({object: id, field: 'headMm', value: item.headMm, basis: 'trace-default', note: `描图默认窗顶高（${actor}），待确认`});
+    }
+  }
+  return out;
+}
+
+function mergeAssumptions(base = [], extra = []) {
+  const key = (a) => `${a.object}::${a.field}`;
+  const extraKeys = new Set(extra.map(key));
+  return [...base.filter(a => !extraKeys.has(key(a))), ...extra];
 }
 
 function previewAssumptions(id) {
@@ -365,6 +429,12 @@ export const capabilities = [
       } else {
         model = draftModel({projectId, name, id, source: sourceData});
       }
+      // 人工/识别的构件存在描图记录里：重建时必须重放，否则一次重新导入就抹掉了人在图上做的所有工作。
+      model = replayTraces(model, previous?.traces || [], ctx.log);
+      const replayProblems = validateModel(model);
+      if (!replayProblems.passed) {
+        throw fail('E_DATA_INVALID', `重建后的模型不合法（来自描图记录）：${replayProblems.issues.map(i => i.message).join('；')}；先检查 space trace list 与模型`, {issues: replayProblems.issues});
+      }
       const dataset = emptyDataset({
         id,
         model: modelRel,
@@ -381,6 +451,10 @@ export const capabilities = [
       if (previous) {
         dataset.corrections = previous.corrections || [];
         dataset.confirmations = previous.confirmations || [];
+        // 描图默认值这类人工假设不能被重建覆盖；只保留仍然存在的构件。
+        const kept = (previous.assumptions || []).filter(a => a.basis !== 'preview' && objectExists(model, a.object));
+        dataset.assumptions = mergeAssumptions(dataset.assumptions, kept);
+        // 标记跟着数据集走：重建不清空未识别清单。
         dataset.status = sourceChanged && previous.status === 'confirmed' ? 'stale' : (previous.status || 'draft');
         if (previous.status === 'superseded') dataset.status = 'superseded';
       }
@@ -605,17 +679,18 @@ export const capabilities = [
   },
   {
     id: 'annotation.trace',
-    version: '1.0.0',
+    version: '1.1.0',
     stage: 'data',
-    title: '底图描图',
-    description: '把人工在底图上画的墙体合并进数据集模型，记录来源、操作者与时间；前提是底图比例与原点已校准。',
+    title: '标注补画',
+    description: '把人工在标注画布上画的墙、柱、门、窗（或判无效、删除）合并进数据集模型，记录来源、操作者与时间；底图可选。',
     params: [
       {key: 'dataset', label: '数据集 id', type: 'text', required: true},
       {key: 'floor', label: '楼层 id（留空取第一层）', type: 'text'},
-      {key: 'items', label: '描图项（JSON 数组）', type: 'text', required: true},
-      {key: 'underlay', label: '底图（JSON：file / mmPerPx / origin / rotationDeg）', type: 'text'},
+      {key: 'items', label: '标注项（JSON 数组，支持 wall / column / door / window / invalid / remove）', type: 'text', required: true},
+      {key: 'underlay', label: '底图（可选，JSON：file / mmPerPx / origin / rotationDeg）', type: 'text'},
       {key: 'actor', label: '操作者', type: 'text', required: true},
-      {key: 'note', label: '备注', type: 'text'}
+      {key: 'note', label: '备注', type: 'text'},
+      {key: 'dryRun', label: '只校验不写盘', type: 'boolean', default: false}
     ],
     inputs: {dataset: 'space-dataset/v1', model: 'space-model/v1'},
     outputs: {dataset: 'space-dataset/v1', model: 'space-model/v1'},
@@ -623,10 +698,10 @@ export const capabilities = [
     requires: [],
     idempotent: true,
     errors: [
-      'E_EXEC_PARAM', 'E_DATA_SCHEMA', 'E_DATA_INVALID', 'E_DATA_REFERENCE',
+      'E_EXEC_PARAM', 'E_DATA_SCHEMA', 'E_DATA_INVALID', 'E_DATA_REFERENCE', 'E_DATA_RULE',
       'E_STORE_CONFLICT', 'E_STORE_LOCK_REQUIRED', 'E_STORE_PATH', 'E_STORE_IO'
     ],
-    async run(ctx, {dataset, floor, items, underlay: ul, actor, note = ''} = {}) {
+    async run(ctx, {dataset, floor, items, underlay: ul, actor, note = '', dryRun = false} = {}) {
       if (!dataset) throw fail('E_EXEC_PARAM', '需要数据集 id');
       if (!actor || typeof actor !== 'string' || !actor.trim()) throw fail('E_EXEC_PARAM', '人工改动必须记录操作者（actor）');
       let parsed;
@@ -664,27 +739,278 @@ export const capabilities = [
       try {
         merged = mergeTrace(model, {floor, items: normalized, actor, at});
       } catch (e) {
-        throw fail('E_DATA_REFERENCE', e.message, {dataset, floor});
+        throw fail(e.message.includes('只能删除') ? 'E_DATA_RULE' : 'E_DATA_REFERENCE', e.message, {dataset, floor});
       }
       const modelProblems = validateModel(merged.model);
       if (!modelProblems.passed) {
-        throw fail('E_DATA_INVALID', `描图后模型不合法：${modelProblems.issues.map(i => i.message).join('；')}`, {issues: modelProblems.issues});
+        throw fail('E_DATA_INVALID', `标注后模型不合法：${modelProblems.issues.map(i => i.message).join('；')}`, {issues: modelProblems.issues});
+      }
+      const assumptions = traceAssumptions(normalized, actor);
+      if (dryRun) {
+        const summary = traceSummary({applied: merged.applied, invalidHandles: merged.invalidHandles, removed: merged.removed, replaceMiss: merged.replaceMiss, floor: merged.floor});
+        return {
+          summary: `校验通过（未写盘）· ${summary.text}`,
+          outputs: [],
+          data: {dataset, floor: merged.floor, dryRun: true, ...summary, handles: merged.applied.map(a => a.handle), assumptions: assumptions.length}
+        };
       }
 
-      // 先写模型，再补数据集里的描图记录；两次都是权威写入，带各自基准哈希。
+      // 先写模型，再补数据集里的标注记录；两次都是权威写入，带各自基准哈希。
       ctx.store.writeData(modelRel, merged.model, {baseHash: modelHash, confirm: true});
       const entry = traceRecord({at, actor, floor: merged.floor, items: normalized, underlay: parsedUnderlay ?? null, note});
-      const updated = {...record, traces: [...(record.traces || []), entry]};
+      const updated = {
+        ...record,
+        traces: [...(record.traces || []), entry],
+        assumptions: mergeAssumptions(record.assumptions || [], assumptions)
+      };
       ctx.store.writeData(dsRel, updated, {baseHash: dsHash, confirm: true});
 
-      const summary = traceSummary({applied: merged.applied, invalidHandles: merged.invalidHandles, floor: merged.floor});
+      const summary = traceSummary({applied: merged.applied, invalidHandles: merged.invalidHandles, removed: merged.removed, replaceMiss: merged.replaceMiss, floor: merged.floor});
       return {
-        summary: `描图已合并 · ${summary.text}`,
+        summary: `标注已合并 · ${summary.text}`,
         outputs: [{path: dsRel, kind: 'data'}, {path: modelRel, kind: 'data'}],
         data: {
           dataset, floor: merged.floor, model: modelRel,
-          created: summary.created, replaced: summary.replaced, invalid: summary.invalid,
-          handles: merged.applied.map(a => a.handle), at
+          created: summary.created, replaced: summary.replaced, invalid: summary.invalid, removed: summary.removed,
+          replaceMiss: summary.replaceMiss,
+          handles: merged.applied.map(a => a.handle), assumptions: assumptions.length, at
+        }
+      };
+    }
+  },
+  {
+    id: 'annotation.assign',
+    version: '1.0.0',
+    stage: 'data',
+    title: '指派构件类别',
+    description: '把图元指派到项目已定义的构件类别（或标记为忽略）。支持批量；每条都写依据与来源，不做无依据的批量通过。',
+    params: [
+      {key: 'dataset', label: '数据集 id（可选，用于校验）', type: 'text'},
+      {key: 'assignments', label: '指派（JSON：{"图元 id": "类别"}）', type: 'text', required: true},
+      {key: 'actor', label: '操作者', type: 'text', required: true},
+      {key: 'basis', label: '依据（图纸位置 / 图元范围 / 测量）', type: 'text', required: true},
+      {key: 'provenance', label: '来源', type: 'select', options: ['manual', 'ai', 'rule', 'import'], default: 'manual'},
+      {key: 'dryRun', label: '只校验不写盘', type: 'boolean', default: false}
+    ],
+    inputs: {dataset: 'space-dataset/v1'},
+    outputs: {dataset: 'space-dataset/v1'},
+    sideEffects: ['write:data'],
+    requires: [],
+    idempotent: true,
+    errors: [
+      'E_EXEC_PARAM', 'E_DATA_SCHEMA', 'E_DATA_INVALID', 'E_DATA_REFERENCE',
+      'E_STORE_CONFLICT', 'E_STORE_LOCK_REQUIRED', 'E_STORE_PATH', 'E_STORE_IO'
+    ],
+    async run(ctx, {dataset, assignments, actor, basis, provenance = 'manual', dryRun = false} = {}) {
+      if (!actor || typeof actor !== 'string' || !actor.trim()) throw fail('E_EXEC_PARAM', '人工改动必须记录操作者（actor）');
+      if (typeof basis !== 'string' || !basis.trim()) throw fail('E_EXEC_PARAM', '指派类别必须写依据（basis）');
+      let parsed;
+      if (typeof assignments === 'string') {
+        try { parsed = JSON.parse(assignments); } catch (e) { throw fail('E_EXEC_PARAM', `指派不是合法 JSON：${e.message}`); }
+      } else parsed = assignments;
+      const entries = Object.entries(parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {});
+      if (!entries.length) throw fail('E_EXEC_PARAM', '至少指派一个图元');
+      if (entries.length > 5000) throw fail('E_EXEC_PARAM', '一次最多指派 5000 个图元，请分批');
+      if (!['manual', 'ai', 'rule', 'import'].includes(provenance)) throw fail('E_EXEC_PARAM', `未知来源：${provenance}`);
+
+      if (dataset) readDataset(ctx, dataset);
+      const sourceRel = findSourceRel(ctx);
+      if (!sourceRel) throw fail('E_DATA_REFERENCE', '还没有图元索引：先跑 cad.inspect');
+      const sourceData = readSource(ctx, sourceRel);
+      const ids = new Set((sourceData.entities || []).map(e => e.id ?? e.handle).filter(Boolean));
+      const target = 'data/cad/components.json';
+      const sourceSha = ctx.store.hashOf(sourceRel);
+      const baseHash = ctx.store.exists(target) ? ctx.store.hashOf(target) : null;
+      const doc = baseHash ? ctx.store.readJson(target) : componentsDoc({sourceSha256: sourceSha});
+      if (doc.source?.sha256 && doc.source.sha256 !== sourceSha) {
+        throw fail('E_DATA_REFERENCE', '构件标注对应的图元索引已变（源文件或解析版本变了）：先重新导入，避免张冠李戴');
+      }
+      doc.assignments = doc.assignments || {};
+      doc.kinds = doc.kinds || {};
+      // 「忽略」不是构件类别，但需要一条可写进 assignments 的去向：项目没定义就补一个辅助类别。
+      if (entries.some(([, kind]) => kind === 'ignored') && !doc.kinds.ignored) {
+        doc.kinds.ignored = {label: '忽略（不建模）', color: '#b3b8bd', group: 'auxiliary', basis: '图上确认不是构件' };
+      }
+      for (const [id, kind] of entries) {
+        if (!ids.has(id)) throw fail('E_DATA_REFERENCE', `图元索引里没有 ${id}`, {id});
+        if (typeof kind !== 'string' || !kind.trim()) throw fail('E_EXEC_PARAM', `指派 ${id} 缺少类别`);
+        if (!doc.kinds[kind]) throw fail('E_EXEC_PARAM', `构件类别 ${kind} 不在本项目的 kinds 里`, {kind});
+        doc.assignments[id] = {kind, provenance, basis: basis.trim()};
+      }
+      const problems = validateComponents(doc, {entityIds: [...ids]});
+      if (problems.length) throw fail('E_DATA_INVALID', problems[0], {problems: problems.slice(0, 10)});
+
+      const byKind = {};
+      for (const [id, kind] of entries) byKind[kindLabel(doc, kind)] = (byKind[kindLabel(doc, kind)] || 0) + 1;
+      const summaryText = `指派 ${entries.length} 个图元：${Object.entries(byKind).map(([k, n]) => `${k} ${n}`).join(' · ')}`;
+      if (dryRun) return {summary: `校验通过（未写盘）· ${summaryText}`, outputs: [], data: {dataset, dryRun: true, assigned: entries.length, byKind}};
+
+      ctx.store.writeData(target, doc, {baseHash, confirm: true});
+      return {
+        summary: summaryText,
+        outputs: [{path: target, kind: 'data'}],
+        data: {dataset, assigned: entries.length, byKind, counts: summarizeComponents(doc), at: new Date().toISOString()}
+      };
+    }
+  },
+  {
+    id: 'annotation.mark',
+    version: '1.0.0',
+    stage: 'data',
+    title: '标记待确认',
+    description: '把「这块看不懂」圈出来并留待办：可新增、解决（指派/补画/判无效）、忽略或撤回。每条都带依据与操作者。',
+    params: [
+      {key: 'dataset', label: '数据集 id', type: 'text', required: true},
+      {key: 'action', label: '动作', type: 'select', options: ['add', 'resolve', 'dismiss', 'reopen'], default: 'add'},
+      {key: 'marks', label: '标记（JSON：新增给形状，解决给 id）', type: 'text', required: true},
+      {key: 'actor', label: '操作者', type: 'text', required: true},
+      {key: 'basis', label: '依据（图纸位置 / 说明 / 测量）', type: 'text'},
+      {key: 'note', label: '备注', type: 'text'},
+      {key: 'dryRun', label: '只校验不写盘', type: 'boolean', default: false}
+    ],
+    inputs: {dataset: 'space-dataset/v1'},
+    outputs: {dataset: 'space-dataset/v1'},
+    sideEffects: ['write:data'],
+    requires: [],
+    idempotent: false,
+    errors: [
+      'E_EXEC_PARAM', 'E_DATA_SCHEMA', 'E_DATA_INVALID', 'E_DATA_REFERENCE',
+      'E_STORE_CONFLICT', 'E_STORE_LOCK_REQUIRED', 'E_STORE_PATH', 'E_STORE_IO'
+    ],
+    async run(ctx, {dataset, action = 'add', marks, actor, basis = '', note = '', dryRun = false} = {}) {
+      if (!dataset) throw fail('E_EXEC_PARAM', '需要数据集 id');
+      if (!actor || typeof actor !== 'string' || !actor.trim()) throw fail('E_EXEC_PARAM', '人工改动必须记录操作者（actor）');
+      let payload;
+      if (typeof marks === 'string') {
+        try { payload = JSON.parse(marks); } catch (e) { throw fail('E_EXEC_PARAM', `标记不是合法 JSON：${e.message}`); }
+      } else payload = marks;
+      const list = Array.isArray(payload) ? payload : payload ? [payload] : [];
+      if (!list.length) throw fail('E_EXEC_PARAM', '至少提供一条标记');
+
+      const record = readDataset(ctx, dataset);
+      const rel = datasetPath(dataset).replace(/\/dataset\.json$/, '/marks.json');
+      const at = new Date().toISOString();
+      const baseHash = ctx.store.exists(rel) ? ctx.store.hashOf(rel) : null;
+      let doc;
+      if (baseHash) {
+        doc = ctx.store.readJson(rel);
+        if (doc?.schema !== MARKS_SCHEMA) throw fail('E_DATA_SCHEMA', `${rel} 不是 ${MARKS_SCHEMA}`);
+      } else {
+        doc = emptyMarks(dataset);
+      }
+      const floors = (ctx.store.exists(record.model || modelPath(dataset)) ? ctx.store.readJson(record.model || modelPath(dataset)) : null)?.floors?.map(f => f.id) || null;
+
+      if (action === 'add') {
+        for (const item of list) {
+          if (!item?.shape) throw fail('E_EXEC_PARAM', '新增标记需要 shape（rect / polygon 的 ring）');
+          if (!String(item.note || note || '').trim()) throw fail('E_EXEC_PARAM', '标记需要一句说明');
+          const id = nextMarkId(doc.marks);
+          const created = markItem({
+            id,
+            floor: item.floor || null,
+            shape: item.shape,
+            note: item.note || note,
+            basis: item.basis || basis || item.note || note,
+            guess: item.guess || null,
+            sourceHandles: item.sourceHandles || [],
+            createdBy: actor.trim(),
+            createdAt: at
+          });
+          doc.marks.push(created);
+        }
+      } else {
+        for (const item of list) {
+          if (!item?.id) throw fail('E_EXEC_PARAM', `${action} 需要标记 id`);
+          const index = doc.marks.findIndex(m => m.id === item.id);
+          if (index < 0) throw fail('E_DATA_REFERENCE', `标记不存在：${item.id}`, {id: item.id});
+          const current = doc.marks[index];
+          if (action === 'reopen') {
+            doc.marks[index] = reopenMark(current, {by: actor.trim(), at, reason: item.reason || note || ''});
+            continue;
+          }
+          const action2 = action === 'dismiss' ? 'dismiss' : (item.action || 'assign');
+          doc.marks[index] = resolveMark(current, {
+            action: action2,
+            targets: item.targets || [],
+            basis: item.basis || basis,
+            note: item.note || note || '',
+            by: actor.trim(),
+            at
+          });
+        }
+      }
+
+      const problems = validateMarks(doc, {dataset, floors});
+      if (problems.length) throw fail('E_DATA_INVALID', problems.join('；'), {problems});
+      const open = doc.marks.filter(m => m.status === 'open').length;
+      if (dryRun) return {summary: `校验通过（未写盘）· 待处理标记 ${open} 条`, outputs: [], data: {dataset, dryRun: true, open, total: doc.marks.length}};
+
+      ctx.store.writeData(rel, doc, {baseHash, confirm: true});
+      const status = {open: 0, resolved: 0, dismissed: 0};
+      for (const m of doc.marks) status[m.status] = (status[m.status] || 0) + 1;
+      return {
+        summary: `${action === 'add' ? '已新增标记' : action === 'reopen' ? '已撤回标记' : action === 'dismiss' ? '已忽略标记' : '已解决标记'} · 待处理 ${status.open} 条`,
+        outputs: [{path: rel, kind: 'data'}],
+        data: {dataset, action, open: status.open, resolved: status.resolved, dismissed: status.dismissed, total: doc.marks.length, at}
+      };
+    }
+  },
+  {
+    id: 'annotation.queue',
+    version: '1.0.0',
+    stage: 'data',
+    title: '未识别清单',
+    description: '只读聚合未标注图元、低置信构件或 AI 提议、人工标记，按区域分组给出待处理项；不写任何文件。',
+    params: [
+      {key: 'dataset', label: '数据集 id', type: 'text', required: true},
+      {key: 'floor', label: '楼层 id（留空取全部）', type: 'text'},
+      {key: 'limit', label: '最多返回条数', type: 'number', default: 200}
+    ],
+    inputs: {dataset: 'space-dataset/v1'},
+    outputs: {},
+    sideEffects: ['none'],
+    requires: [],
+    idempotent: true,
+    errors: ['E_EXEC_PARAM', 'E_DATA_SCHEMA', 'E_DATA_REFERENCE'],
+    async run(ctx, {dataset, floor, limit = 200} = {}) {
+      if (!dataset) throw fail('E_EXEC_PARAM', '需要数据集 id');
+      const record = readDataset(ctx, dataset);
+      const modelRel = record.model || modelPath(dataset);
+      const model = ctx.store.exists(modelRel) ? ctx.store.readJson(modelRel) : null;
+      const componentsRel = 'data/cad/components.json';
+      const components = ctx.store.exists(componentsRel) ? ctx.store.readJson(componentsRel) : null;
+      const marksRel = datasetPath(dataset).replace(/\/dataset\.json$/, '/marks.json');
+      const marksDoc = ctx.store.exists(marksRel) ? ctx.store.readJson(marksRel) : null;
+      const sourceRel = findSourceRel(ctx);
+      let entities = [];
+      let available = true;
+      let reason = null;
+      if (sourceRel) {
+        const source = readSource(ctx, sourceRel);
+        entities = (source.entities || []).map(e => ({id: e.id ?? e.handle, handle: e.handle ?? null, layer: e.layer ?? null, points: e.points || [], minx: e.minx, miny: e.miny, maxx: e.maxx, maxy: e.maxy}));
+      } else {
+        available = false;
+        reason = '还没有图元索引：先跑 cad.inspect（其余来源不受影响）';
+      }
+      const assignments = components?.assignments || {};
+      const items = queueItems({
+        model,
+        assignments,
+        marks: (marksDoc?.marks || []).filter(m => m.status === 'open'),
+        entities,
+        floor: floor || null,
+        limit: Number(limit) > 0 ? Number(limit) : 200
+      });
+      const counts = countBySource(items);
+      const marksOpen = (marksDoc?.marks || []).filter(m => m.status === 'open').length;
+      return {
+        summary: `未处理 ${counts.total} 处（未标注 ${counts.unassigned} · 低置信 ${counts.lowConfidence} · 待确认 ${marksOpen}）`,
+        outputs: [],
+        data: {
+          dataset, floor: floor || null, available, reason,
+          counts: {...counts, marks: marksOpen},
+          items,
+          marks: (marksDoc?.marks || []).filter(m => !floor || !m.floor || m.floor === floor)
         }
       };
     }

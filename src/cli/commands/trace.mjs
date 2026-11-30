@@ -64,20 +64,32 @@ export const commands = [
         const floors = (model?.floors || []).map(f => ({
           id: f.id,
           walls: (f.walls || []).length,
+          columns: (f.columns || []).length,
           doors: (f.doors || []).length,
           windows: (f.windowOpenings || []).length
         }));
+        const image = meta && meta.file ? {
+          file: meta.file,
+          path: store.resolve(meta.file),
+          mmPerPx: meta.mmPerPx,
+          origin: meta.origin,
+          rotationDeg: meta.rotationDeg ?? 0,
+          ...(Number.isFinite(meta.width) ? {widthPx: meta.width, heightPx: meta.height} : {})
+        } : null;
         const brief = {
           schema: 'space-trace/v1',
           dataset,
           floor: floors[0]?.id ?? 'ground',
-          image: meta ? {file: meta.file, path: store.resolve(meta.file), mmPerPx: meta.mmPerPx, origin: meta.origin, rotationDeg: meta.rotationDeg ?? 0} : null,
+          image,
           existing: floors,
           output: {
             shape: 'items[]',
             wall: {kind: 'wall', from: '[x,y] 毫米', to: '[x,y] 毫米', thicknessMm: 200, provenance: 'ai', confidence: '0-1'},
+            column: {kind: 'column', polygon: '[[x,y]×n]（≥3 点）', provenance: 'ai', confidence: '0-1'},
+            door: {kind: 'door', from: '[x,y]', to: '[x,y]（门洞两端）', thicknessMm: 200, heightMm: 2100, hinge: 'left|right', openDirection: 'in|out', provenance: 'ai'},
+            window: {kind: 'window', from: '[x,y]', to: '[x,y]', thicknessMm: 200, sillMm: 900, headMm: 2100, provenance: 'ai'},
             invalid: {kind: 'invalid', handle: '要否定的实体 handle', reason: '为什么'},
-            note: '坐标用毫米；按底图比例换算：model = origin + pixel × mmPerPx'
+            note: '坐标是模型毫米（y 向下，与 cad-source 一致）。像素换算不翻 y：model = origin + R(rotationDeg)·(px × mmPerPx, py × mmPerPx)，origin 是图片左上角'
           },
           submit: `space trace save --project <project.json> --dataset ${dataset} --file <items.json> --actor <你的名字> --provenance ai`,
           rules: [
@@ -103,13 +115,18 @@ export const commands = [
         const modelRel = `data/datasets/${dataset}/model.json`;
         if (!store.exists(modelRel)) throw new Error(`模型不存在：${modelRel}`);
         const model = store.readJson(modelRel);
-        const walls = (model.floors || []).flatMap(f => (f.walls || []).map(w => ({...w, floor: f.id})));
+        const components = (model.floors || []).flatMap(f => [
+          ...(f.walls || []).map(w => ({...w, floor: f.id, kind: 'wall'})),
+          ...(f.columns || []).map(c => ({...c, floor: f.id, kind: 'column'})),
+          ...(f.doors || []).map(d => ({...d, sourceHandles: d.sourceHandles, floor: f.id, kind: 'door'})),
+          ...(f.windowOpenings || []).map(w => ({...w, floor: f.id, kind: 'window'}))
+        ]);
         const {reviewWalls} = await import('../../domain/tracing.mjs');
-        const r = reviewWalls(walls);
-        if (json) { print(JSON.stringify({...r, walls}, null, 2)); return; }
-        print(`${dataset} · 墙 ${r.total} 面（${Object.entries(r.byProvenance).map(([k, v]) => `${k} ${v}`).join(' · ')}）`);
-        if (r.untyped) print(`  ${r.untyped} 面没有来源标记（历史数据）`);
-        if (!r.lowConfidence.length) print('  没有低置信度墙需要核对');
+        const r = reviewWalls(components);
+        if (json) { print(JSON.stringify({...r, components}, null, 2)); return; }
+        print(`${dataset} · 构件 ${r.total} 个（${Object.entries(r.byProvenance).map(([k, v]) => `${k} ${v}`).join(' · ')}）`);
+        if (r.untyped) print(`  ${r.untyped} 个没有来源标记（历史数据）`);
+        if (!r.lowConfidence.length) print('  没有低置信度构件需要核对');
         else for (const handle of r.lowConfidence) print(`  待核对：${handle}（置信度低于阈值）`);
         return;
       }
@@ -123,7 +140,13 @@ export const commands = [
         if (json) { print(JSON.stringify(traces, null, 2)); return; }
         print(`${dataset} · 描图记录 ${traces.length} 条`);
         for (const t of traces) {
-          print(`  ${t.at}  ${t.actor}  楼层 ${t.floor || '-'}  墙 ${t.walls}  判无效 ${t.invalid}${t.note ? ` · ${t.note}` : ''}`);
+          const parts = [`墙 ${t.walls ?? 0}`];
+          if (t.columns) parts.push(`柱 ${t.columns}`);
+          if (t.doors) parts.push(`门 ${t.doors}`);
+          if (t.windows) parts.push(`窗 ${t.windows}`);
+          if (t.removed) parts.push(`删除 ${t.removed}`);
+          parts.push(`判无效 ${t.invalid ?? 0}`);
+          print(`  ${t.at}  ${t.actor}  楼层 ${t.floor || '-'}  ${parts.join(' · ')}${t.note ? ` · ${t.note}` : ''}`);
         }
         return;
       }
