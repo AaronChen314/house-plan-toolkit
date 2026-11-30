@@ -7,6 +7,7 @@ export const SCHEMAS = [
   {id: 'design-sync/v1', file: 'schemas/design-sync.schema.json', role: 'authoritative', description: '设计到三维的同步清单'},
   {id: 'cad-source/v1', file: null, role: 'derived', description: 'DXF 图元索引（解析产物，可重建）'},
   {id: 'space-dataset/v1', file: null, role: 'authoritative', description: '数据集与确认记录（data/datasets/<id>/dataset.json）'},
+  {id: 'space-marks/v1', file: null, role: 'authoritative', description: '未识别内容标记（data/datasets/<id>/marks.json）'},
   {id: 'space-design/v1', file: null, role: 'authoritative', description: '设计方案，引用一个数据集（data/designs/<方案>/design.json）'},
   {id: 'space-design-version/v1', file: null, role: 'authoritative', description: '设计版本，同一条链（data/designs/<方案>/versions/<seq>.json）'},
   {id: 'space-sheet/v1', file: null, role: 'derived', description: '施工图图面数据（渲染前）'},

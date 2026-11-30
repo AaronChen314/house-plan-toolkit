@@ -54,7 +54,7 @@ def from_dxf(src, out_dir):
     target = out_dir / 'underlay.png'
     pix.save(target)
     return {'pages': 1, 'page': 0, 'dpi': 72, 'width': pix.width, 'height': pix.height,
-            'mmPerPx': PX_MM, 'origin': [round(minx, 3), round(miny, 3)], 'output': str(target), 'segments': len(segs)}
+            'mmPerPx': PX_MM, 'origin': [round(minx, 3), round(-maxy, 3)], 'output': str(target), 'segments': len(segs)}
 
 
 def main():
