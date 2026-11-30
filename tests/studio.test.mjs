@@ -70,7 +70,7 @@ test('工作台服务：外壳、能力清单与打包后的前端可访问', as
     assert.ok(caps.capabilities.length >= 6);
     const js = await (await fetch(new URL('/app.js', server.url))).text();
     assert.ok(js.length > 50000, '前端 bundle 过小，可能没有打包依赖');
-    assert.match(js, /createModelStage|户型工作台/);
+    assert.match(js, /canvas-stage/);
     const project = await (await fetch(new URL('/api/project?path=' + encodeURIComponent(PROJECT), server.url))).json();
     assert.equal(project.project.id, 'two-level');
   } finally {

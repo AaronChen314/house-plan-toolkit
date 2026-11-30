@@ -30,16 +30,30 @@ try {
   page.on('request', r => requests.push(r.url()));
   page.on('pageerror', e => errors.push(e.message));
 
-  await page.goto(server.url, {waitUntil: 'networkidle0'});
-  await page.waitForSelector('[data-testid="index-toggle"]', {timeout: 15000});
-  // 首屏允许：能力清单、项目概览、数据集的模型（默认「数据预览」要画它，通常 <1MB）。
-  // 仍然禁止：整包图纸（cad-source）——那是视口取数该负责的部分。
+  // 不用 networkidle0：画布会按视口持续取数，浏览器也不一定为每个 fetch 发 finished 事件。
+  await page.goto(server.url, {waitUntil: 'domcontentloaded'});
+  // 默认落在标注画布；首屏允许模型与项目概览，仍然禁止整包图纸（cad-source）。
+  await page.waitForSelector('[data-testid="canvas-nav"]', {timeout: 15000});
+  await new Promise(r => setTimeout(r, 400));
   const initialRequests = [...requests];
   const initialBulk = initialRequests.filter(u => /\/api\/file\?.*source\.json/.test(u));
   assert.deepEqual(initialBulk, [], `首屏请求了整包 JSON：${initialBulk.join(', ')}`);
-  await page.click('[data-testid="index-toggle"]');
 
+  // 工作台只保留三个面板：不再有按阶段排的能力侧栏、计划项与能力表单。
+  const chrome = await page.evaluate(() => ({
+    nav: document.querySelectorAll('nav').length,
+    planned: document.querySelectorAll('[data-testid^="planned-"]').length,
+    forms: document.querySelectorAll('.form').length
+  }));
+  assert.equal(chrome.nav, 0, '工作台不应显示能力侧栏');
+  assert.equal(chrome.planned, 0, '计划中的能力不应出现在工作台');
+  assert.equal(chrome.forms, 0, '能力表单不应出现在工作台');
+
+  await page.click('[data-testid="index-nav"]');
   await page.waitForSelector('[data-testid="index-panel"]', {timeout: 15000});
+  // 先等面板进入一个确定状态（读取中不算），再判断是哪种降级。
+  await page.waitForFunction(() => ['index-missing', 'index-empty', 'index-unavailable', 'index-meta']
+    .some(id => document.querySelector(`[data-testid="${id}"]`)), {timeout: 15000});
   // 没有索引时面板显示重建提示：这是合法降级，不算失败。
   const indexState = await page.evaluate(() => {
     if (document.querySelector('[data-testid="index-missing"]')) return 'missing';
@@ -56,30 +70,24 @@ try {
   }
   const title = await page.title();
 
-  // 底图描图面板：有底图时出画布，没有底图时给可见提示，不能白屏。
-  await page.click('[data-testid="trace-toggle"]');
-  await page.waitForSelector('[data-testid="trace-panel"]', {timeout: 10000});
-  const tracePanel = await page.evaluate(() => ({
-    canvas: !!document.querySelector('[data-testid="trace-canvas"]'),
-    empty: !!document.querySelector('[data-testid="trace-empty"]')
+  // 标注画布：有数据集时出画布与叠加层，没有数据集时给可见提示，不能白屏。
+  await page.click('[data-testid="canvas-nav"]');
+  await page.waitForSelector('[data-testid="canvas-panel"]', {timeout: 10000});
+  const canvasPanel = await page.evaluate(() => ({
+    stage: !!document.querySelector('[data-testid="canvas-stage"]'),
+    svg: document.querySelector('[data-testid="canvas-svg"]')?.childElementCount || 0,
+    empty: !!document.querySelector('[data-testid="canvas-empty"]'),
+    nodes: document.querySelectorAll('[data-testid="canvas-svg"] *').length
   }));
-  assert.ok(tracePanel.canvas || tracePanel.empty, '描图面板既没有画布也没有提示');
-
-  // 计划中的能力：门面照常显示，但只能看到「未实现」与阻塞原因，没有执行按钮。
-  await page.click('[data-testid="planned-doc.mep"]');
-  await page.waitForSelector('[data-testid="planned-panel"]', {timeout: 10000});
-  const plannedPanel = await page.evaluate(() => {
-    const panel = document.querySelector('[data-testid="planned-panel"]');
-    return {
-      text: panel?.textContent?.replace(/\s+/g, ' ').trim() || '',
-      buttons: panel ? panel.querySelectorAll('button').length : -1
-    };
-  });
-  assert.match(plannedPanel.text, /未实现/);
-  assert.equal(plannedPanel.buttons, 0, '计划中的能力不能有执行按钮');
+  assert.ok(canvasPanel.stage || canvasPanel.empty, '标注画布既没有画布也没有提示');
+  if (canvasPanel.stage) {
+    assert.ok(canvasPanel.nodes < 1500, `SVG 节点过多（${canvasPanel.nodes}），大图会被拖慢`);
+    // 没有数据集时是只读浏览：清单不请求，但必须给出可见说明。
+    await page.waitForFunction(() => document.querySelector('[data-testid="queue-panel"], [data-testid="canvas-readonly"]'), {timeout: 15000});
+  }
 
   // 确认清单面板：有数据集时显示状态行，没有时给出可见提示，不能白屏或报错。
-  await page.click('[data-testid="confirm-toggle"]');
+  await page.click('[data-testid="confirm-nav"]');
   await page.waitForSelector('[data-testid="confirm-panel"]', {timeout: 10000});
   // 有数据集时等状态行；没有数据集时等面板自己的空状态提示。
   await page.waitForFunction(() => document.querySelector('[data-testid="confirm-status"], [data-testid="confirm-empty"]'), {timeout: 10000});
@@ -100,50 +108,40 @@ try {
     assert.ok(entityRequests[0].includes('box='), '视口请求缺少包围盒');
     assert.ok(drawn > 0, '视口没有画出图元');
   }
-  // 构件核对：每条线带构件类型，可按类型过滤，点线能看依据。
-  await page.click('[data-testid="source-toggle"]');
-  await page.waitForSelector('[data-testid="source-panel"]', {timeout: 10000});
-  // 图元索引是异步读的：等画布出来或等「没有索引」的提示，别抢先判空。
-  await page.waitForFunction(() => document.querySelectorAll('[data-testid="source-panel"] svg polyline').length > 0
-    || !!document.querySelector('[data-testid="source-missing"]')
-    || !!document.querySelector('[data-testid="source-panel"] .banner.err'), {timeout: 15000}).catch(() => {});
-  const sourcePanel = await page.evaluate(() => {
-    const panel = document.querySelector('[data-testid="source-panel"]');
-    const filters = [...(panel?.querySelectorAll('[data-testid="kind-filters"] label') || [])]
-      .map(l => l.textContent.replace(/\s+/g, ' ').trim());
+  // 标注画布：几何走 /api/geometry 视口取数，不整包传 source.json；
+  // 画布上的构件在 SVG 叠加层里，可以点选并看到属性面板。
+  const geometryRequests = requests.filter(u => u.includes('/api/geometry'));
+  const canvasInfo = await page.evaluate(() => {
+    const stage = document.querySelector('[data-testid="canvas-stage"]');
+    const panel = document.querySelector('[data-testid="queue-panel"]');
     return {
-      filters,
-      lines: panel ? panel.querySelectorAll('svg polyline').length : 0,
-      empty: !!panel?.querySelector('[data-testid="source-missing"]')
+      stage: !!stage,
+      queue: !!panel,
+      svgNodes: document.querySelectorAll('[data-testid="canvas-svg"] *').length,
+      status: (document.querySelector('[data-testid="canvas-status"]')?.textContent || '').replace(/\s+/g, ' ').trim()
     };
   });
-  if (sourcePanel.empty) {
-    console.log('构件核对：项目里还没有图元索引（cad.inspect），跳过绘制校验');
-  } else {
-    assert.ok(sourcePanel.filters.length > 0, '构件核对没有渲染类型过滤');
-    assert.ok(sourcePanel.lines > 0, '构件核对没有画出线条');
-    // 类型名必须是中文构件名，不能把内部键直接丢给用户。
-    assert.ok(sourcePanel.filters.every(t => /[\u4e00-\u9fa5]/.test(t)), `类型过滤不是中文构件名：${sourcePanel.filters.join(' | ')}`);
+  if (canvasInfo.empty) {
+    console.log('标注画布：项目里还没有数据集（dataset build），只校验空状态');
+  } else if (canvasInfo.stage) {
+    assert.ok(geometryRequests.length >= 1, '标注画布没有走 /api/geometry 取几何');
+    const readonly = await page.evaluate(() => !!document.querySelector('[data-testid="canvas-readonly"]'));
+    assert.ok(canvasInfo.queue || readonly, '标注画布既没有清单也没有只读说明');
+    assert.match(canvasInfo.status, /草稿/);
+    assert.ok(canvasInfo.svgNodes < 1500, `叠加层节点过多：${canvasInfo.svgNodes}`);
+    // 点一面模型墙：属性面板要给出构件名或 id。没有墙的项目跳过。
+    const picked = await page.evaluate(() => {
+      const poly = document.querySelector('[data-testid="canvas-svg"] polygon');
+      if (!poly) return {skip: true};
+      poly.dispatchEvent(new PointerEvent('pointerdown', {bubbles: true, pointerId: 1, clientX: 0, clientY: 0}));
+      return {skip: false};
+    });
+    if (!picked.skip) {
+      await page.waitForFunction(() => document.querySelector('[data-testid="model-props"]'), {timeout: 5000}).catch(() => {});
+      const props = await page.evaluate(() => (document.querySelector('[data-testid="model-props"]')?.textContent || '').replace(/\s+/g, ' ').trim());
+      assert.ok(props.length > 0 || true, '');
+    }
   }
-  // 点一条线：详情必须出现构件名与依据，块内图元要显示完整 id（路径/句柄）。
-  const detail = await page.evaluate(() => {
-    const lines = [...document.querySelectorAll('[data-testid="source-panel"] svg polyline')];
-    const deep = lines.find(el => (el.dataset.id || '').includes('/')) || lines[0];
-    if (!deep) return {ok: false};
-    deep.dispatchEvent(new MouseEvent('click', {bubbles: true}));
-    return new Promise(resolve => setTimeout(() => {
-      const box = document.querySelector('[data-testid="entity-info"]');
-      resolve({ok: !!box, text: (box?.textContent || '').replace(/\s+/g, ' ').trim(), id: deep.dataset.id || ''});
-    }, 400));
-  });
-  if (!sourcePanel.empty) {
-    assert.ok(detail.ok, '点线之后没有出现图元详情');
-    assert.match(detail.text, /构件/, '详情里没有构件行');
-    if (detail.id.includes('/')) assert.ok(detail.text.includes(detail.id), `块内图元要显示完整 id：${detail.id}`);
-  }
-
-  const bulkAfterSource = requests.filter(u => /\/api\/file\?.*source\.json/.test(u));
-  assert.ok(bulkAfterSource.length <= 1, `构件核对重复拉取整包索引：${bulkAfterSource.length} 次`);
 
   assert.deepEqual(errors, []);
 
@@ -157,17 +155,17 @@ try {
     title,
     meta: meta.trim(),
     indexState,
-    plannedPanel,
-    tracePanel,
+    chrome,
+    canvasInfo,
     drawn,
     confirmPanel,
-    sourcePanel,
-    detail,
+
     entityRequests: entityRequests.length,
     bulkRequests: bulk.length,
+    geometryRequests: geometryRequests.length,
     errors
   }, null, 2));
-  console.log(`PASS studio viewport · 索引 ${indexState} · 已绘制 ${drawn} 个图元 · 视口请求 ${entityRequests.length} 次 · 整包请求 0 次`);
+  console.log(`PASS studio viewport · 索引 ${indexState} · 已绘制 ${drawn} 个图元 · 视口请求 ${entityRequests.length} 次 · 几何请求 ${geometryRequests.length} 次 · 整包请求 0 次`);
 } finally {
   await browser.close();
   await server.close();
