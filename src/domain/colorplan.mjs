@@ -3,6 +3,7 @@
 // scale（1:scale）只换算文字高度、线宽与图例尺寸，不缩放几何——同一份模型换个比例不挪墙。
 // 无时间戳、无随机数、不用本地化格式：同一份模型任意次调用字节相同。
 // 彩平不画尺寸线（尺寸归施工图），空间关系统一用图例表达，图层顺序固定。
+import {ringArea} from './geometry.mjs';
 
 export const COLORMAP_LAYERS = [
   {id: 'slab', name: '地面填充'},
@@ -139,22 +140,36 @@ function polygonList(value) {
   return poly ? [poly] : [];
 }
 
-// 鞋带公式（毫米²）：环面积取绝对值，holes 逐个扣掉。
+// 鞋带公式（毫米²）：复用 geometry.mjs 的 ringArea，环面积取绝对值，holes 逐个扣掉。
 export function ringAreaMm2(ring) {
   if (!Array.isArray(ring) || ring.length < 3) return 0;
-  let sum = 0;
-  for (let i = 0; i < ring.length; i++) {
-    const [x0, y0] = ring[i];
-    const [x1, y1] = ring[(i + 1) % ring.length];
-    sum += x0 * y1 - x1 * y0;
-  }
-  return Math.abs(sum) / 2;
+  return Math.abs(ringArea(ring));
 }
 
 export function polygonAreaMm2(poly) {
   if (!poly?.outer) return 0;
   const holes = (poly.holes || []).reduce((sum, ring) => sum + ringAreaMm2(ring), 0);
   return Math.max(0, ringAreaMm2(poly.outer) - holes);
+}
+
+const isDemolished = (item) => item?.demolition === true || item?.demolish === true || item?.action === 'demolish';
+const isSealed = (item) => item?.sealed === true || item?.action === 'seal';
+
+function roomPolygonOf(room) {
+  if (!room || typeof room !== 'object') return null;
+  const shape = room.polygon ?? room.ring;
+  if (!shape) return null;
+  if (Array.isArray(shape)) {
+    const outer = ringOf(shape);
+    return outer ? {outer, holes: []} : null;
+  }
+  if (Array.isArray(shape.outer)) {
+    const outer = ringOf(shape.outer);
+    if (!outer) return null;
+    const holes = (Array.isArray(shape.holes) ? shape.holes : []).map(ringOf).filter(Boolean);
+    return {outer, holes};
+  }
+  return null;
 }
 
 // 面积文字的统一格式：保留一位小数，"20.0 ㎡" 这样的固定写法。
@@ -263,6 +278,7 @@ export function buildColorplan(modelData, {floor, scale = 100, title, theme} = {
 
   const content = {slab: [], walls: [], openings: [], furniture: [], text: [], legend: []};
   const surfaces = [];
+  const roomStats = [];
   const rings = [];
   let wallCount = 0;
   let openingCount = 0;
@@ -278,6 +294,10 @@ export function buildColorplan(modelData, {floor, scale = 100, title, theme} = {
     const floorId = f.id ?? null;
     const floorName = floorNameOf(f);
     floorAreas.set(String(floorId), 0);
+    const floorRooms = (Array.isArray(f.rooms) ? f.rooms : [])
+      .map(room => ({room, poly: roomPolygonOf(room)}))
+      .filter(entry => entry.poly);
+    const hasRooms = floorRooms.length > 0;
 
     // 1. 地面：填充 + 面积文字。面积只来自几何（鞋带公式），不读任何手填数字。
     for (const poly of polygonList(f.slab)) {
@@ -286,31 +306,72 @@ export function buildColorplan(modelData, {floor, scale = 100, title, theme} = {
       const areaMm2 = polygonAreaMm2(poly);
       floorAreas.set(String(floorId), floorAreas.get(String(floorId)) + areaMm2);
       surfaces.push({floor: floorId, label: poly.label, areaMm2});
+      if (!hasRooms) {
+        const [cx, cy] = centroidOf(poly.outer);
+        if (poly.label) {
+          content.text.push(textMarkup({x: cx, y: cy - font.area * 0.7, size: font.label, text: poly.label, color: colors.text, anchor: 'middle'}));
+        }
+        content.text.push(textMarkup({
+          x: cx,
+          y: cy + (poly.label ? font.area * 0.75 : font.area * 0.35),
+          size: font.area,
+          text: `面积 ${formatAreaMm2(areaMm2)}`,
+          color: colors.text,
+          anchor: 'middle'
+        }));
+      }
+    }
+
+    // 1b. 房间：存在 rooms[] 时在各房间质心绘制房间名与净面积（已合并 payload.rooms 覆盖）。
+    for (const {room, poly} of floorRooms) {
+      addRings(poly);
+      const roomMm2 = polygonAreaMm2(poly);
+      const roomName = typeof room.name === 'string' && room.name.trim()
+        ? room.name.trim()
+        : (typeof room.id === 'string' && room.id.trim() ? room.id.trim() : null);
+      roomStats.push({
+        floor: floorId,
+        id: room.id ?? null,
+        name: roomName,
+        use: typeof room.use === 'string' && room.use.trim() ? room.use.trim() : null,
+        areaMm2: roomMm2,
+        areaM2: Number((roomMm2 / 1e6).toFixed(1))
+      });
       const [cx, cy] = centroidOf(poly.outer);
-      if (poly.label) {
-        content.text.push(textMarkup({x: cx, y: cy - font.area * 0.7, size: font.label, text: poly.label, color: colors.text, anchor: 'middle'}));
+      if (roomName) {
+        content.text.push(textMarkup({
+          x: cx,
+          y: cy - font.area * 0.45,
+          size: font.label,
+          text: roomName,
+          color: colors.text,
+          anchor: 'middle',
+          weight: 600
+        }));
       }
       content.text.push(textMarkup({
         x: cx,
-        y: cy + (poly.label ? font.area * 0.75 : font.area * 0.35),
-        size: font.area,
-        text: `面积 ${formatAreaMm2(areaMm2)}`,
+        y: cy + (roomName ? font.area * 0.85 : font.area * 0.35),
+        size: font.area * 0.85,
+        text: formatAreaMm2(roomMm2),
         color: colors.text,
         anchor: 'middle'
       }));
     }
 
-    // 2. 墙体：墙与柱都是结构填充，同一图层同一种颜色。
-    for (const poly of [...polygonList(f.walls), ...polygonList(f.columns)]) {
+    // 2. 墙体：表达改造完成后的空间效果，已拆除墙/柱不绘制实体块；保留与新砌墙正常绘制。
+    const activeWalls = (Array.isArray(f.walls) ? f.walls : []).filter(w => !isDemolished(w));
+    const activeColumns = (Array.isArray(f.columns) ? f.columns : []).filter(c => !isDemolished(c));
+    for (const poly of [...polygonList(activeWalls), ...polygonList(activeColumns)]) {
       content.walls.push(pathMarkup([poly.outer, ...poly.holes]));
       addRings(poly);
       wallCount += 1;
     }
 
-    // 3. 门窗：窗取 footprint（填充），门取铰链 / 关闭端 / 开启端（线 + 弧）。
+    // 3. 门窗：窗取 footprint（填充），门取铰链 / 关闭端 / 开启端（线 + 弧）；已封洞不绘制。
     for (const [key, kind] of [['doors', 'door'], ['windowOpenings', 'window']]) {
       for (const item of (Array.isArray(f[key]) ? f[key] : [])) {
-        if (!item || typeof item !== 'object') continue;
+        if (!item || typeof item !== 'object' || isSealed(item)) continue;
         const label = typeof item.label === 'string' && item.label.trim() ? item.label.trim() : null;
         let drawn = false;
         let anchor = null;
@@ -515,6 +576,7 @@ export function buildColorplan(modelData, {floor, scale = 100, title, theme} = {
       areaMm2: surface.areaMm2,
       areaM2: Number((surface.areaMm2 / 1e6).toFixed(1))
     })),
+    rooms: roomStats,
     areaMm2,
     areaM2: Number((areaMm2 / 1e6).toFixed(1)),
     slabs: surfaces.length,

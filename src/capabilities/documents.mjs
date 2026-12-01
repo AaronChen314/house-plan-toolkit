@@ -9,6 +9,7 @@ import {
   validateDeliverable, validateSheetSpec
 } from '../contracts/documents.mjs';
 import {demolitionSpec} from '../domain/demolition.mjs';
+import {mergeDesign} from '../domain/design.mjs';
 import {renderSheet, renderTextSummary, svgLayerIds} from '../domain/sheet.mjs';
 import {outOfFrame, projectSheet} from '../domain/sheet-projection.mjs';
 import {existingDoc, summarizeManifest, upsertDoc, withStaleness} from '../domain/documents.mjs';
@@ -84,7 +85,15 @@ export const capabilities = [
       const model = ctx.store.readJson(modelRel);
       if (model?.schema !== 'space-model/v1') throw fail('E_DATA_SCHEMA', `${modelRel} 不是 space-model/v1`);
 
-      const source = demolitionSpec(model, {title, scale, floor, notes: []});
+      const merged = mergeDesign(model, version.payload);
+      if (merged.rejected.length) {
+        const detail = merged.rejected.map(r => `${r.target || r.kind}：${r.reason}`).join('；');
+        throw fail('E_DATA_RULE',
+          `设计版本 ${scheme}#${String(seq).padStart(3, '0')} 存在失效的构件引用，请先更新方案版本再出施工图：${detail}`,
+          {scheme, seq, rejected: merged.rejected});
+      }
+
+      const source = demolitionSpec(merged.model, {title, scale, floor, notes: []});
       const spec = projectSheet(source, {scale});
       const sheetProblems = validateSheetSpec(spec);
       if (sheetProblems.length) throw fail('E_DATA_INVALID', `图面数据不合法：${sheetProblems.join('；')}`, {problems: sheetProblems});
@@ -208,8 +217,12 @@ export const capabilities = [
             }
           } catch { reasons.push('数据集路径不合法'); }
         }
-        if (record.inputs?.model?.file && ctx.store.exists(record.inputs.model.file)) {
-          live.model = {sha256: ctx.store.hashOf(record.inputs.model.file)};
+        if (record.inputs?.model?.file) {
+          if (ctx.store.exists(record.inputs.model.file)) {
+            live.model = {sha256: ctx.store.hashOf(record.inputs.model.file)};
+          } else {
+            reasons.push('空间模型文件缺失');
+          }
         }
 
         const merged = withStaleness(record, live);

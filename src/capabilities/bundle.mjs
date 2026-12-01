@@ -12,6 +12,10 @@ import {
   snapshotFile, snapshotRecord, validateBundle, validateSnapshot
 } from '../contracts/rendering.mjs';
 import {bundleIndexHtml, collectBundleSources, scopeDocManifest, snapshotHtml} from '../domain/bundle.mjs';
+import {checkCirculation, checkDemolition, checkOpenings, summarizeChecks} from '../domain/checks.mjs';
+import {mergeDesign} from '../domain/design.mjs';
+import {staleReasonOf} from '../domain/documents.mjs';
+import {prepareModel, validateModel} from '../domain/model.mjs';
 import {readManifest} from '../store/documents.mjs';
 import {sha256 as digest} from '../store/atomic.mjs';
 
@@ -91,6 +95,109 @@ function jsonText(value) {
   return JSON.stringify(value, null, 2) + '\n';
 }
 
+// 兼容历史 M4 最小模型里的 2 点折线墙段（demolition/checks 允许 >=2 点），避免误伤旧模型；
+// 其余缺外环、非法坐标、非墙体少于 3 点或结构/房间/洞口错误仍一律按 error 拦截。
+function isLegacyWallSegment(prepared, issue) {
+  if (issue?.code !== 'polygon' || typeof issue?.object !== 'string') return false;
+  const match = /^([^:]+):walls:(\d+)$/.exec(issue.object);
+  if (!match) return false;
+  const floor = (prepared.floors || []).find(f => String(f?.id) === match[1]);
+  const wall = floor?.walls?.[Number(match[2])];
+  const outer = wall?.polygon?.outer ?? wall?.outer ?? wall;
+  return Array.isArray(outer) && outer.length === 2
+    && outer.every(p => Array.isArray(p) && p.length === 2 && Number.isFinite(p[0]) && Number.isFinite(p[1]));
+}
+
+// 对外交付三道硬门禁：1. 已定稿 confirmed；2. 合并模型与空间拆改零阻断 error；3. 已登记施工图未过期且匹配当前版本。
+function assertDeliveryGates(ctx, {scheme, seq, input, docManifest}) {
+  const versionTag = `${scheme}#${PAD(seq)}`;
+
+  // 门禁 1：必须已定稿（confirmed）
+  if (input.version.status !== 'confirmed') {
+    throw fail('E_DATA_RULE',
+      `设计版本 ${versionTag} 当前状态为 ${input.version.status}，版本尚未定稿（confirmed），不能导出正式交付包`,
+      {gate: 'confirmed', scheme, seq, status: input.version.status});
+  }
+
+  // 门禁 2：合并 payload + 模型与拆改/净空/动线检查零阻断 error
+  if (input.model) {
+    const merged = mergeDesign(input.model, input.version.payload);
+    if (merged.rejected.length) {
+      const detail = merged.rejected.map(r => `${r.target || r.kind}：${r.reason}`).join('；');
+      throw fail('E_DATA_RULE',
+        `设计版本 ${versionTag} 存在 ${merged.rejected.length} 处失效构件引用，不能导出正式交付包：${detail}`,
+        {gate: 'checks', scheme, seq, rejected: merged.rejected});
+    }
+    const prepared = prepareModel(merged.model);
+    const modelReport = validateModel(prepared);
+    const filteredModelIssues = (modelReport.issues || []).filter(i => !isLegacyWallSegment(prepared, i));
+    const checks = summarizeChecks({
+      model: {passed: !filteredModelIssues.some(i => i.severity === 'error'), issues: filteredModelIssues},
+      demolition: checkDemolition(prepared),
+      openings: checkOpenings(prepared),
+      circulation: checkCirculation(prepared)
+    });
+    const blocking = checks.issues.filter(i => i.severity === 'error');
+    if (blocking.length) {
+      const detail = blocking.map(i => i.message || i.code).join('；');
+      throw fail('E_DATA_RULE',
+        `设计版本 ${versionTag} 未通过空间与拆改检查（${blocking.length} 个阻断错误），不能导出正式交付包：${detail}`,
+        {gate: 'checks', scheme, seq, errors: blocking, byRule: checks.byRule});
+    }
+  }
+
+  // 门禁 3：若存在交付清单，属于当前方案的施工图必须覆盖当前版本且未处于 stale / 输入不一致状态
+  if (ctx.store.exists(docManifestFile())) {
+    const schemeDocs = Object.entries(docManifest?.docs || {})
+      .filter(([, record]) => record?.inputs?.design?.scheme === scheme);
+    if (schemeDocs.length) {
+      const kindsInScheme = [...new Set(schemeDocs.map(([, r]) => r.kind).filter(Boolean))].sort();
+      for (const kind of kindsInScheme) {
+        const matched = schemeDocs.filter(([, r]) => r.kind === kind && Number(r.inputs?.design?.seq) === Number(seq));
+        if (!matched.length) {
+          const seqs = [...new Set(
+            schemeDocs
+              .filter(([, r]) => r.kind === kind)
+              .map(([, r]) => Number(r.inputs?.design?.seq))
+              .filter(Number.isFinite)
+          )].sort((a, b) => a - b);
+          const latest = seqs.length ? `#${PAD(seqs.at(-1))}` : '旧版本';
+          throw fail('E_DATA_RULE',
+            `施工图 ${kind} 仍停留在 ${scheme}${latest}，尚未为 ${versionTag} 重新生成，不能导出正式交付包`,
+            {gate: 'documents', kind, scheme, seq, existingSeqs: seqs});
+        }
+      }
+
+      const live = {
+        design: {sha256: ctx.store.hashOf(input.versionRel), status: input.version.status},
+        dataset: {sha256: ctx.store.hashOf(input.dsRel)},
+        confirmations: input.dataset.confirmations || []
+      };
+      for (const [key, record] of schemeDocs) {
+        if (Number(record.inputs?.design?.seq) !== Number(seq)) continue;
+        const reasons = [];
+        if (record.status === 'stale') {
+          reasons.push(record.staleReason || '交付物已标待复核（stale）');
+        }
+        for (const reason of staleReasonOf(record, live)) {
+          if (!reasons.includes(reason)) reasons.push(reason);
+        }
+        if (record.file && ctx.store.exists(record.file)) {
+          const actual = ctx.store.hashOf(record.file);
+          if (actual && record.sha256 && actual !== record.sha256) {
+            reasons.push('产物哈希与交付清单记录不一致');
+          }
+        }
+        if (reasons.length) {
+          throw fail('E_DATA_RULE',
+            `施工图 ${record.kind}（${record.file || key}）处于待复核或输入不一致状态：${reasons.join('；')}；请先重出施工图后再导出交付包`,
+            {gate: 'documents', key, file: record.file, reasons});
+        }
+      }
+    }
+  }
+}
+
 function formatBytes(bytes) {
   const n = Number(bytes) || 0;
   if (n < 1024) return `${n}B`;
@@ -136,6 +243,7 @@ export const capabilities = [
 
       const input = resolveInputs(ctx, {scheme, seq});
       const docManifest = readManifest(ctx.store);
+      assertDeliveryGates(ctx, {scheme, seq, input, docManifest});
       const sources = collectBundleSources({
         design: {scheme, seq, designFile: input.designFileRel, versionFile: input.versionRel},
         dataset: {id: input.version.dataset, file: input.dsRel},
@@ -242,7 +350,9 @@ export const capabilities = [
       const recordRel = file.replace(/\.html$/, '.json');
 
       const input = resolveInputs(ctx, {scheme, seq});
-      const scopedManifest = scopeDocManifest(readManifest(ctx.store), {scheme, seq});
+      const docManifest = readManifest(ctx.store);
+      assertDeliveryGates(ctx, {scheme, seq, input, docManifest});
+      const scopedManifest = scopeDocManifest(docManifest, {scheme, seq});
       const sources = collectBundleSources({
         design: {scheme, seq, designFile: input.designFileRel, versionFile: input.versionRel},
         dataset: {id: input.version.dataset, file: input.dsRel},

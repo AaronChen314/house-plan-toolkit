@@ -78,19 +78,19 @@ function centroidOf(points) {
 }
 
 // 分类优先级（顺序即优先级，先命中先返回）：
-// 1. demolition === true  → demolish  拆除优先于一切：同一面墙又被标新砌时，现场做法仍是「先拆」；
-// 2. built === false | status === 'new' | new === true → new  新建（新砌墙体，可来自设计或建模标注）；
+// 1. demolition === true | demolish === true | action === 'demolish' → demolish  拆除优先于一切：同一面墙又被标新砌时，现场做法仍是「先拆」；
+// 2. built === false | status === 'new' | new === true | newWall === true | action === 'new' → new  新建（新砌墙体，可来自设计或建模标注）；
 // 3. 其余 → existing  保留。
 function classifyWall(wall) {
-  if (wall?.demolition === true) return 'demolish';
-  if (wall?.built === false || wall?.status === 'new' || wall?.new === true) return 'new';
+  if (wall?.demolition === true || wall?.demolish === true || wall?.action === 'demolish') return 'demolish';
+  if (wall?.built === false || wall?.status === 'new' || wall?.new === true || wall?.newWall === true || wall?.action === 'new') return 'new';
   return 'existing';
 }
 
 // 门窗只有 existing / new 两态：新开（改门洞、加窗）标 new，其余保留。
-// 判定与墙体第 2 条一致：inserted === true 或 status === 'new' → new。
+// 判定与墙体第 2 条一致：inserted === true、status === 'new' 或 action === 'new' → new。
 function classifyOpening(opening) {
-  if (opening?.inserted === true || opening?.status === 'new') return 'new';
+  if (opening?.inserted === true || opening?.status === 'new' || opening?.action === 'new') return 'new';
   return 'existing';
 }
 
@@ -119,12 +119,17 @@ export function classifyWalls(modelData, {floor} = {}) {
       if (!points) { skippedWalls += 1; continue; }
       const hasThickness = Number.isFinite(wall?.thicknessMm);
       if (!hasThickness) missingThickness += 1;
-      walls.push({
+      const label = typeof wall?.label === 'string' && wall.label.trim() ? wall.label.trim() : null;
+      const basis = typeof wall?.basis === 'string' && wall.basis.trim() ? wall.basis.trim() : null;
+      const entry = {
         class: classifyWall(wall),
         points,
         thicknessMm: hasThickness ? wall.thicknessMm : DEFAULT_WALL_THICKNESS_MM,
         handle: handleOf(wall, f.id, 'walls', i)
-      });
+      };
+      if (label) entry.label = label;
+      if (basis) entry.basis = basis;
+      walls.push(entry);
     }
 
     // 顺序固定：每层先门后窗，各自按模型数组原序——同一份模型输出必然一致。
@@ -181,12 +186,24 @@ export function demolitionSpec(modelData, {title = '拆改图', scale = 100, flo
     items.push({layer: 'opening', kind: 'polyline', points: opening.points, handle: opening.handle});
   }
 
+  const basisRank = {demolish: 0, new: 1};
+  const compareText = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
+  // 拆除与新砌墙体的改造依据按固定顺序整理进说明区（绘制在 note 图层），保证输出 100% 确定性。
+  const basisNotes = result.walls
+    .filter(w => (w.class === 'demolish' || w.class === 'new') && typeof w.basis === 'string' && w.basis.trim())
+    .sort((a, b) => basisRank[a.class] - basisRank[b.class] || compareText(a.handle, b.handle) || compareText(a.basis, b.basis))
+    .map(w => {
+      const subject = w.label && w.label !== w.handle ? `${w.handle}（${w.label}）` : w.handle;
+      return `${WALL_LABEL[w.class]} ${subject}：${w.basis}`;
+    });
+
   const givenNotes = (Array.isArray(notes) ? notes : [notes]).filter(n => typeof n === 'string' && n.trim());
   const sheetNotes = [
     ...givenNotes,
     ...result.notes,
     `${WALL_LABEL.existing} ${stats.existing} · ${WALL_LABEL.demolish} ${stats.demolish} · ${WALL_LABEL.new} ${stats.new}`,
-    `门窗洞口 ${stats.openings} 处`
+    `门窗洞口 ${stats.openings} 处`,
+    ...basisNotes
   ];
 
   return sheetSpec({

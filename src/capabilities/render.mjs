@@ -9,6 +9,7 @@ import {
   normalizeCamera, renderFile, renderRecord, renderRecordFile, validateCamera, validateRender
 } from '../contracts/rendering.mjs';
 import {COLORMAP_THEMES, buildColorplan, colorplanLayerIds, formatAreaMm2} from '../domain/colorplan.mjs';
+import {mergeDesign} from '../domain/design.mjs';
 import {sha256 as digest} from '../store/atomic.mjs';
 
 const GENERATOR = {id: 'render.colorplan', version: '1.0.0'};
@@ -112,9 +113,17 @@ export const capabilities = [
       const model = ctx.store.readJson(modelRel);
       if (model?.schema !== 'space-model/v1') throw fail('E_DATA_SCHEMA', `${modelRel} 不是 space-model/v1`);
 
+      const merged = mergeDesign(model, version.payload);
+      if (merged.rejected.length) {
+        const detail = merged.rejected.map(r => `${r.target || r.kind}：${r.reason}`).join('；');
+        throw fail('E_DATA_RULE',
+          `设计版本 ${scheme}#${String(seq).padStart(3, '0')} 存在失效的构件引用，请先更新方案版本再出彩平图：${detail}`,
+          {scheme, seq, rejected: merged.rejected});
+      }
+
       let built;
       try {
-        built = buildColorplan(model, {floor, scale: scaleNum, title, theme});
+        built = buildColorplan(merged.model, {floor, scale: scaleNum, title, theme});
       } catch (e) {
         throw fail('E_EXEC_PARAM', e.message, {floor, scale: scaleNum});
       }

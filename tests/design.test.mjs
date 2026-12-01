@@ -44,10 +44,10 @@ function writePaths(store, since = 0) {
   return store.events().slice(since).filter(e => e.type === 'write').map(e => e.path);
 }
 
-test('五个能力的契约字段齐备，且都声明 write:data', () => {
+test('七个能力的契约字段齐备，且都声明 write:data', () => {
   assert.deepEqual(validateRegistry(capabilities), []);
   assert.deepEqual(capabilities.map(c => c.id), [
-    'design.create', 'design.version', 'design.fork', 'design.confirm', 'design.stale'
+    'design.create', 'design.version', 'design.patch', 'design.rebase', 'design.fork', 'design.confirm', 'design.stale'
   ]);
   for (const c of capabilities) {
     assert.equal(c.stage, 'design', `${c.id} 属于设计阶段`);
