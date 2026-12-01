@@ -1,6 +1,9 @@
 // L1 领域：空间模型的归一化与校验。只接数据、出数据，不读文件。
-import {boundsOf, pointInPoly} from './geometry.mjs';
+import {boundsOf, pointInPoly, ringArea, segmentIntersection} from './geometry.mjs';
 import {furnitureHeight, resolveLevels} from './levels.mjs';
+
+// 墙体与柱体的结构属性枚举。unknown 表示尚未核实，不等于「可拆」。
+export const MODEL_STRUCTURES = ['load-bearing', 'partition', 'exterior', 'unknown'];
 
 export function prepareModel(input) {
   const data = structuredClone(input);
@@ -55,10 +58,61 @@ export function validateModel(data) {
     }
   };
 
+  // 房间环：至少 3 个有效点、不自交、不为零面积。
+  // 首尾重复点先去掉再判自交，否则闭合边会被当成两条零长度边。
+  const ringCheck = (ring, id) => {
+    if (!Array.isArray(ring) || ring.length < 3) { issue('error', 'room-ring', id, 'Room ring needs at least three points'); return; }
+    if (ring.some(p => !Array.isArray(p) || p.length !== 2 || p.some(v => !Number.isFinite(v)))) {
+      issue('error', 'coordinates', id, 'Invalid coordinates');
+      return;
+    }
+    const path = ring.length > 3 && ring[0][0] === ring.at(-1)[0] && ring[0][1] === ring.at(-1)[1] ? ring.slice(0, -1) : ring;
+    if (path.length < 3) { issue('error', 'room-ring', id, 'Room ring needs at least three points'); return; }
+    for (let i = 0; i < path.length; i += 1) {
+      for (let j = i + 1; j < path.length; j += 1) {
+        // 相邻边共享端点，跳过；其余边相交即自交。
+        if (j === i + 1 || (i === 0 && j === path.length - 1)) continue;
+        const hit = segmentIntersection(path[i], path[(i + 1) % path.length], path[j], path[(j + 1) % path.length]);
+        if (hit) { issue('error', 'room-ring', id, 'Room ring self-intersects'); return; }
+      }
+    }
+    // 自交的环形可能正负面积抵消成 0，所以先判自交再判面积。
+    if (Math.abs(ringArea(path)) < 1) { issue('error', 'room-area', id, 'Room ring has zero area'); return; }
+  };
+
   for (const f of data.floors) {
     const names = new Set();
     for (const key of ['slab', 'outdoor', 'walls', 'columns', 'roofSlab', 'treads']) {
       for (const [i, p] of (f[key] || []).entries()) polyCheck(p.polygon || p, f.id + ':' + key + ':' + i);
+    }
+    // 墙体/柱体的结构属性是可选扩充：非法枚举值必须显式报出来，不能当成「未填写」蒙混。
+    for (const key of ['walls', 'columns']) {
+      for (const [i, item] of (f[key] || []).entries()) {
+        if (item?.structure === undefined) continue;
+        if (!MODEL_STRUCTURES.includes(item.structure)) {
+          issue('error', 'structure', f.id + ':' + key + ':' + i, `structure 只能是 ${MODEL_STRUCTURES.join(' / ')}，读到 ${item.structure}`);
+        }
+      }
+    }
+    // 楼层可选 rooms[]：只校验形状、标识与环，不做面积推断。
+    const roomIds = new Set();
+    for (const [i, room] of (f.rooms || []).entries()) {
+      const id = f.id + ':rooms:' + i;
+      if (!room || typeof room !== 'object' || Array.isArray(room)) { issue('error', 'room', id, 'Room must be an object'); continue; }
+      if (typeof room.id !== 'string' || !room.id.trim()) issue('error', 'room-id', id, 'Missing room id');
+      else if (roomIds.has(room.id)) issue('error', 'room-id', id, 'Duplicate room id ' + room.id);
+      roomIds.add(room.id);
+      if (typeof room.name !== 'string' || !room.name.trim()) issue('error', 'room-name', id, 'Missing room name');
+      if (room.use !== undefined && (typeof room.use !== 'string' || !room.use.trim())) issue('error', 'room-use', id, 'Room use must be a non-empty string');
+      if (room.provenance !== undefined && (typeof room.provenance !== 'string' || !room.provenance.trim())) issue('error', 'room-provenance', id, 'Room provenance must be a non-empty string');
+      const shape = room.polygon ?? room.ring;
+      if (!shape) { issue('error', 'room-ring', id, 'Room needs polygon or ring'); continue; }
+      if (Array.isArray(shape)) ringCheck(shape, id);
+      else {
+        if (!Array.isArray(shape.outer)) issue('error', 'room-ring', id, 'Room polygon needs outer ring');
+        else ringCheck(shape.outer, id);
+        for (const [h, hole] of (shape.holes || []).entries()) ringCheck(hole, id + ':hole:' + h);
+      }
     }
     for (const [i, z] of f.ceilingZones.entries()) {
       for (const p of z.footprint || []) polyCheck(p, f.id + ':ceiling:' + i);

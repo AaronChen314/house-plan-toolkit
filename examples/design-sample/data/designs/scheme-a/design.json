@@ -1,0 +1,20 @@
+{
+  "schema": "space-design/v1",
+  "scheme": "scheme-a",
+  "dataset": "d1",
+  "createdAt": "2026-01-05T09:00:00.000Z",
+  "versions": [
+    {
+      "seq": 1,
+      "status": "confirmed",
+      "at": "2026-01-05T09:00:00.000Z",
+      "note": "原始房况"
+    },
+    {
+      "seq": 2,
+      "status": "draft",
+      "at": "2026-01-06T09:00:00.000Z",
+      "note": "拆 H8 · 新砌 D-W01 · 中岛 D-F01"
+    }
+  ]
+}

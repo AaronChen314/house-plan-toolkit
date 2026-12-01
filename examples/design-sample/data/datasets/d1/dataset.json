@@ -1,0 +1,46 @@
+{
+  "schema": "space-dataset/v1",
+  "id": "d1",
+  "status": "confirmed",
+  "createdAt": "2026-01-01T09:00:00.000Z",
+  "model": "data/datasets/d1/model.json",
+  "sources": [
+    {
+      "file": "source/survey/20260101-synthetic-remeasure.md",
+      "sha256": null,
+      "note": "合成源登记"
+    }
+  ],
+  "corrections": [],
+  "confirmations": [
+    {
+      "object": "H5",
+      "field": "structure",
+      "value": "load-bearing",
+      "at": "2026-01-02T09:00:00.000Z",
+      "basis": "合成结构图标注 240mm 钢筋混凝土"
+    },
+    {
+      "object": "H8",
+      "field": "structure",
+      "value": "partition",
+      "at": "2026-01-02T09:00:00.000Z",
+      "basis": "合成确认：120mm 轻质砖隔墙"
+    },
+    {
+      "object": "H9",
+      "field": "structure",
+      "value": "partition",
+      "at": "2026-01-02T09:00:00.000Z",
+      "basis": "合成确认：120mm 轻质砖隔墙"
+    }
+  ],
+  "assumptions": [
+    {
+      "object": "H6",
+      "field": "structure",
+      "value": "unknown",
+      "basis": "合成假设：需现场复核墙体结构属性"
+    }
+  ]
+}

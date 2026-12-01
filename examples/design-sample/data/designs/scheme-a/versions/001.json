@@ -1,0 +1,13 @@
+{
+  "schema": "space-design-version/v1",
+  "scheme": "scheme-a",
+  "seq": 1,
+  "dataset": "d1",
+  "parent": null,
+  "forkedFrom": null,
+  "status": "confirmed",
+  "createdAt": "2026-01-05T09:00:00.000Z",
+  "note": "原始房况",
+  "uses": [],
+  "payload": null
+}

@@ -9,6 +9,7 @@ export const SCHEMAS = [
   {id: 'space-dataset/v1', file: null, role: 'authoritative', description: '数据集与确认记录（data/datasets/<id>/dataset.json）'},
   {id: 'space-marks/v1', file: null, role: 'authoritative', description: '未识别内容标记（data/datasets/<id>/marks.json）'},
   {id: 'space-design/v1', file: null, role: 'authoritative', description: '设计方案，引用一个数据集（data/designs/<方案>/design.json）'},
+  {id: 'space-design-payload/v1', file: null, role: 'authoritative', description: '设计版本内容：相对数据集的墙体/洞口/新增构件/房间/家具/机位增量'},
   {id: 'space-design-version/v1', file: null, role: 'authoritative', description: '设计版本，同一条链（data/designs/<方案>/versions/<seq>.json）'},
   {id: 'space-sheet/v1', file: null, role: 'derived', description: '施工图图面数据（渲染前）'},
   {id: 'space-doc/v1', file: null, role: 'derived', description: '交付物记录（清单条目）'},

@@ -8,6 +8,7 @@ export * from './datasets.mjs';
 export * from './checks.mjs';
 export * from './documents.mjs';
 export * from './demolition.mjs';
+export * from './design.mjs';
 export * from './sheet.mjs';
 export * from './sheet-projection.mjs';
 export * from './rendering.mjs';

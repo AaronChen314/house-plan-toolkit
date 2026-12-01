@@ -1,0 +1,11 @@
+{
+  "schema": "source-manifest/v1",
+  "files": [
+    {
+      "file": "source/survey/20260101-synthetic-remeasure.md",
+      "note": "合成现场复测记录（非真实项目）",
+      "version": "1",
+      "source": "synthetic"
+    }
+  ]
+}

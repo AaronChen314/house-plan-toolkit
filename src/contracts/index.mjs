@@ -5,6 +5,7 @@ export * from './capability.mjs';
 export * from './store.mjs';
 export * from './graph.mjs';
 export * from './datasets.mjs';
+export * from './design-payload.mjs';
 export * from './documents.mjs';
 export * from './transport.mjs';
 export * from './rendering.mjs';

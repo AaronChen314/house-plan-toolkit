@@ -2,6 +2,8 @@
 // 权威在文件（data/ 下），索引里的 node/edge 只是投影。
 // 所有 lane 必须用这里的构造函数与校验器，不许自己拼字段。
 
+import {validateDesignPayload} from './design-payload.mjs';
+
 export const DATASET_SCHEMA = 'space-dataset/v1';
 export const DESIGN_SCHEMA = 'space-design/v1';
 export const DESIGN_VERSION_SCHEMA = 'space-design-version/v1';
@@ -122,7 +124,14 @@ export function validateDesignVersion(obj) {
   if (obj.forkedFrom !== null && obj.forkedFrom !== undefined) {
     if (!isText(obj.forkedFrom?.scheme) || !Number.isInteger(obj.forkedFrom?.seq)) problems.push('forkedFrom 需要 {scheme, seq}');
   }
-  if (obj.payload !== null && typeof obj.payload !== 'object') problems.push('payload 必须是对象或 null');
+  if (obj.payload !== null) {
+    if (typeof obj.payload !== 'object' || obj.payload === null || Array.isArray(obj.payload)) {
+      problems.push('payload 必须是对象或 null');
+    } else {
+      // 版本内容的形状由设计 payload 契约统一把关：能力、服务端与前端读同一份。
+      problems.push(...validateDesignPayload(obj.payload).map(problem => `payload：${problem}`));
+    }
+  }
   if (obj.uses !== undefined && (!Array.isArray(obj.uses) || obj.uses.some(u => !isText(u)))) problems.push('uses 需要非空字符串数组');
   return problems;
 }

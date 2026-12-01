@@ -1,0 +1,9 @@
+{
+  "schema": "space-project/v1",
+  "id": "design-sample",
+  "name": "设计样本（合成数据）",
+  "status": "synthetic-example",
+  "model": "data/model.json",
+  "output": "output",
+  "assets": "../../src/furniture/assets/catalog.json"
+}

@@ -1,0 +1,18 @@
+{
+  "schema": "space-design/v1",
+  "scheme": "scheme-b",
+  "dataset": "d1",
+  "createdAt": "2026-01-07T09:00:00.000Z",
+  "versions": [
+    {
+      "seq": 1,
+      "status": "draft",
+      "at": "2026-01-07T09:00:00.000Z",
+      "note": "复制自 scheme-a#001",
+      "forkedFrom": {
+        "scheme": "scheme-a",
+        "seq": 1
+      }
+    }
+  ]
+}

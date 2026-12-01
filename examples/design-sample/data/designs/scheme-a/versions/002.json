@@ -1,0 +1,89 @@
+{
+  "schema": "space-design-version/v1",
+  "scheme": "scheme-a",
+  "seq": 2,
+  "dataset": "d1",
+  "parent": 1,
+  "forkedFrom": null,
+  "status": "draft",
+  "createdAt": "2026-01-06T09:00:00.000Z",
+  "note": "拆 H8 · 新砌 D-W01 · 中岛 D-F01",
+  "uses": [
+    "H8"
+  ],
+  "payload": {
+    "schema": "space-design-payload/v1",
+    "actor": "studio",
+    "walls": [
+      {
+        "handle": "H8",
+        "action": "demolish",
+        "structureChecked": true,
+        "basis": "120mm 轻质砖非承重隔墙，业主确认做开放餐厨"
+      }
+    ],
+    "openings": [],
+    "additions": [
+      {
+        "id": "D-W01",
+        "kind": "wall",
+        "floor": "ground",
+        "label": "新砌入户隔墙",
+        "a": [
+          3600,
+          4760
+        ],
+        "b": [
+          3600,
+          5900
+        ],
+        "thicknessMm": 120,
+        "heightMm": 2800,
+        "basis": "增加入户视线遮挡"
+      }
+    ],
+    "rooms": [
+      {
+        "id": "R1",
+        "name": "主卧套间",
+        "use": "suite"
+      }
+    ],
+    "furniture": [
+      {
+        "id": "D-F01",
+        "op": "add",
+        "targetId": null,
+        "floor": "ground",
+        "kind": "island",
+        "label": "中岛吧台",
+        "assetId": null,
+        "bounds": [
+          6300,
+          4400,
+          7200,
+          5000
+        ],
+        "footprint": null,
+        "heightMm": 900,
+        "rotationDeg": 0,
+        "basis": "补充简餐洄游动线"
+      }
+    ],
+    "cameras": [
+      {
+        "id": "cam-living-01",
+        "label": "客餐厅主视角",
+        "target": [
+          4500,
+          1200,
+          2600
+        ],
+        "azimuthDeg": 38,
+        "elevationDeg": 26,
+        "distanceMm": 5200,
+        "fovDeg": 45
+      }
+    ]
+  }
+}
