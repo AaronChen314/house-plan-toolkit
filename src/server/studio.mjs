@@ -11,6 +11,7 @@ import {openStore} from '../store/index.mjs';
 import {queryIndex, statIndexFor} from '../indexer/build.mjs';
 import {geometryFor, inBox} from '../indexer/geometry.mjs';
 import {queryProblems} from '../contracts/index-query.mjs';
+import {createStreamManager, handleStudioApi} from './studio-api.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const STUDIO = path.join(ROOT, 'src/studio');
@@ -52,10 +53,14 @@ export async function startStudio({project, port = 0, host = '127.0.0.1'} = {}) 
     enabled: pluginsEnabled(process.env.SPACE_PLUGINS)
   });
 
+  const streams = createStreamManager();
+
   const server = http.createServer(async (req, res) => {
     try {
       const url = new URL(req.url, `http://${req.headers.host || host}`);
       const p = url.pathname;
+
+      if (handleStudioApi(req, res, url, streams)) return;
 
       if (req.method === 'GET' && (p === '/' || p === '/index.html')) {
         const html = shell.replace('<!--BOOT-->', `<script>window.__STUDIO_PROJECT__=${JSON.stringify(defaultProject)}</script>`);
@@ -179,6 +184,12 @@ export async function startStudio({project, port = 0, host = '127.0.0.1'} = {}) 
   return {
     url: `http://${host}:${actualPort}/`,
     port: actualPort,
-    close: () => new Promise((resolve) => server.close(resolve))
+    close: () => {
+      streams.closeAll();
+      return new Promise((resolve) => {
+        server.close(resolve);
+        if (typeof server.closeAllConnections === 'function') server.closeAllConnections();
+      });
+    }
   };
 }

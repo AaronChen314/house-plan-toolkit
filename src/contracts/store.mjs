@@ -19,7 +19,8 @@ export const EVENT_TYPES = ['op', 'write', 'derived', 'verify', 'rebuild'];
 // 不能按 artifact 处理：每次写都哈希整个库既慢又会把事件日志冲爆。
 export const DERIVED_STORES = [
   {name: 'index', path: '.space/project.sqlite', description: '几何索引（M1）'},
-  {name: 'cache', path: '.space/cache', description: '解析缓存（M1）'}
+  {name: 'cache', path: '.space/cache', description: '解析缓存（M1）'},
+  {name: 'jobs', path: '.space/jobs', description: '运行期作业进度流（M7）'}
 ];
 
 export const DERIVED_NAMES = DERIVED_STORES.map(d => d.name);
