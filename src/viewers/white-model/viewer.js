@@ -4,6 +4,7 @@ import {GLTFExporter} from 'three/addons/exporters/GLTFExporter.js';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 import {validateOverrides} from '../../space/dimensions.mjs';
 import {resolveLevels,furnitureHeight as resolveFurnitureHeight,pointInRing,pointInPoly} from '../../space/model.mjs';
+import {shapeFromPolygon,extrudePolygon,rectPolygon,disposeGroupResources} from './scene-builder.mjs';
 const data=JSON.parse(document.getElementById('model-data').textContent),$=s=>document.querySelector(s);
 const [centerX,centerY]=data.view.centerMm.map(v=>v/1000);
 let resolved=resolveLevels(data);
@@ -32,9 +33,9 @@ function dimensionItem(f,it){return {...it,...(dimensionOverrides[dimId(f,it)]||
 function furnitureHeight(f,it){return resolveFurnitureHeight(data,f,it,resolved)}
 
 const FURN=JSON.parse((document.getElementById('furn-glb')||{}).textContent||'{"models":{}}');
-function shape(p){const s=new THREE.Shape(p.outer.map(([x,y])=>new THREE.Vector2(x/1000,-y/1000)));for(const h of p.holes)s.holes.push(new THREE.Path(h.map(([x,y])=>new THREE.Vector2(x/1000,-y/1000))));return s}
-function extrude(p,z,height,mat,group,name,outline=true){if(height<=0)return;const geom=new THREE.ExtrudeGeometry(shape(p),{depth:height/1000,bevelEnabled:false,curveSegments:8});geom.rotateX(-Math.PI/2);geom.translate(-centerX,z/1000,-centerY);const mesh=new THREE.Mesh(geom,mat);mesh.name=name;group.add(mesh);if(!outline)return mesh;const edges=new THREE.LineSegments(new THREE.EdgesGeometry(geom,25),edgeMat);edges.name=name+'边线';group.add(edges);return mesh}
-function rect(x0,y0,x1,y1){return {outer:[[x0,y0],[x1,y0],[x1,y1],[x0,y1]],holes:[]}}
+// 几何原语统一来自 scene-builder.mjs：离线白模与工作台三维舞台共用同一套拉伸规则。
+const shape=shapeFromPolygon,rect=rectPolygon;
+function extrude(p,z,height,mat,group,name,outline=true){return extrudePolygon({group,polygon:p,baseMm:z,heightMm:height,material:mat,edgeMaterial:edgeMat,name,centerMm:data.view.centerMm,outline})}
 function line(points,g,mat=lineMat){const geom=new THREE.BufferGeometry().setFromPoints(points.map(([x,y,z])=>new THREE.Vector3(x/1000-centerX,z/1000,y/1000-centerY)));const l=new THREE.Line(geom,mat);g.add(l);return l}
 function addGuard(g,x0,y0,x1,y1,guardHeight=1100){const len=Math.hypot(x1-x0,y1-y0),n=Math.max(1,Math.ceil(len/1000)),height=low?Math.min(guardHeight,data.view.cutWallMm):guardHeight;for(let i=0;i<=n;i++){const x=x0+(x1-x0)*i/n,y=y0+(y1-y0)*i/n;extrude(rect(x-15,y-15,x+15,y+15),0,height,wallMat,g,'预览栏杆立柱')}line([[x0,y0,height],[x1,y1,height]],g,edgeMat)}
 /* ---------- 家具真模型（GLB）----------
@@ -195,7 +196,8 @@ function furnitureMesh(original,g,floor){
  for(const points of item.detail)line(points.map(([x,y])=>[x,y,z]),group,edgeMat);
 }
 
-function clear(){doorObstacles=[];for(const g of rootGroups){g.traverse(o=>{if(o.geometry&&!o.userData.assetGeometry)o.geometry.dispose()});model.remove(g)}rootGroups=[]}
+// 重建时只释放几何；材质是模块级共享的，GLB 缓存的几何也不能释放。
+function clear(){doorObstacles=[];for(const g of rootGroups){disposeGroupResources(g,{materials:false});model.remove(g)}rootGroups=[]}
 function rebuild(){const previousLevel=window.whiteModel?.state?.elevations?.[floorIndex()];clear();slabMm=Number($('#slab').value);resolved=resolveLevels(data,slabMm);const elevations=resolved.levels.map(l=>l.elevation),clearHeights=resolved.levels.map(l=>l.clearHeight);
 for(let i=0;i<data.floors.length;i++){const f=data.floors[i],g=new THREE.Group();g.name=f.name;g.userData={floor:f.id,elevationMm:elevations[i],clearHeightMm:clearHeights[i]};g.position.y=elevations[i]/1000+(mode==='exploded'?i*data.view.explodeGapMm/1000:0);g.visible=selection==='all'||selection===f.id||(data.view.groups?.find(x=>x.id===selection)?.floorIds.includes(f.id));rootGroups.push(g);model.add(g);
 const wh=low?Math.min(data.view.cutWallMm,clearHeights[i]):clearHeights[i];
