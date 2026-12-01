@@ -75,6 +75,8 @@ space serve examples/two-level/output/白模.html
 - [docs/architecture.md](docs/architecture.md)：分层职责、三种关系、存储模型、写入纪律、决策记录
 - [docs/storage.md](docs/storage.md)：契约清单、存储接口、索引与视口、推导图、施工图、渲染交付、插件与全局索引
 - [docs/roadmap.md](docs/roadmap.md)：M0–M5 进度、验收数字与未完成清单
+- [docs/design-studio.md](docs/design-studio.md)：设计工作台的产品定位、五区光桌布局、2D/3D 多模态演进、CLI 实时协同与双轨版本方案（M7 未开工）
+- [docs/design-studio-tech.md](docs/design-studio-tech.md)：前端模块分层、多模态视口宿主、SSE 作业流与 CLI 协作边界
 
 ## 目录
 
@@ -117,9 +119,7 @@ space serve examples/two-level/output/白模.html
 space studio --project my-house/project.json --open
 ```
 
-随包发布的前端应用，所有项目共用。侧边栏按「图纸 → 数据 → 设计 → 三维 → 交付」组织能力，表单与按钮由能力契约生成：DXF 索引、源图核对、数据集、逐项确认、设计版本、空间数据校验、拆改/净空/动线检查、拆改图、彩平图、交付包与快照、外部模型预览、Blender 转 GLB。计划中的能力置灰且不可执行。
-
-另外三个面板：**几何索引**（按视口分页取图元，首屏不传整包）、**确认清单**（逐项确认，必须写依据）、以及索引摘要/重建提示。前端由 esbuild 在启动时打包，项目只提供数据。详见 [docs/studio.md](docs/studio.md)。
+随包发布的前端应用，所有项目共用，项目只提供数据。当前只有三个面板：**标注画布**（补画、指派构件类别、标记与判无效）、**确认清单**（逐项确认，必须写依据）、**几何索引**（按视口分页取图元，首屏不传整包）。图纸导入、识别、三维、出图、交付这些能力在 CLI 里用（`space cap list|run`），工作台不摆能力表单。前端由 esbuild 在启动时打包。详见 [docs/studio.md](docs/studio.md)；把设计流程搬进工作台的产品方案见 [docs/design-studio.md](docs/design-studio.md)，前端方案见 [docs/design-studio-tech.md](docs/design-studio-tech.md)。
 
 ## 技能
 
