@@ -16,11 +16,12 @@
 | **外壳职责（`AppShell`）** | 815 行上帝组件（6 个拉数 `useEffect` + 路由改道 + 250 行动作拼接） | **`< 180` 行纯五区 CSS Grid 布局壳**（副作用全部下沉至纯 JS `kernel/controller.js`） |
 | **服务端路由结构** | 按历史批次裂为 `studio.mjs` + `studio-api.mjs`（1074 行），残留 `/api/components` | **`src/server/studio/` 4 个职责模块**（写操作 100% 归一到 `POST /api/run`，单项目共享 SSE Watcher） |
 | **错误与门禁文案链路** | 服务端丢 `error.code`，前端靠正则 `scrubInternal` 抠报错字符串 | **结构化 `code + details` 全链路直透**，前端仅查 `kernel/copy.js` 白话字典 |
+| **内部防御噪音代码** | 764 处 `?.`、37 处静默裸 `catch {}`、3 套多态几何互猜、多别名兜底 | **边界一次归一化，内部直取字段快速失败（Fail-Fast）**，前期单步净减 ~900 行防御胶水 |
 | **首屏 JS 解析负担** | 单包内联全量 `three@0.170.0`，只看 2D 也要解析 3D 引擎 | **esbuild 代码分割（Code Splitting）**，`stage3d` 按需动态加载；开发态支持 `--watch` 毫秒级热更新 |
 
 ---
 
-## 1. 现状诊断：六大结构性病灶
+## 1. 现状诊断：七大结构性病灶
 
 | # | 病灶 | 现有代码位置 | 具体表现与维护痛点 |
 |---|---|---|---|
@@ -30,6 +31,7 @@
 | **4** | **状态“三头政权”，所有权打架** | [`core/store.js`](../src/studio/app/core/store.js)、[`shell/AppShell.jsx`](../src/studio/app/shell/AppShell.jsx)、各子视口 | ① `AppShell` 用 6 个带 `useRef` 锁的 `useEffect` 拉数并手写动作拼接，架空了声明式 [`core/commands.js`](../src/studio/app/core/commands.js)；② 对比功能的数据拉取裂在 `AppShell`（`/api/diff`）与 `ViewportHost`（右侧 `/api/model`）两处；③ `store.ui` 与 `Stage3DView` / `CompareView` 内部工具条状态重复且互相覆盖。 |
 | **5** | **前后端契约断层，前端靠正则洗字** | [`src/server/studio.mjs`](../src/server/studio.mjs)、[`modes/DeliverMode.jsx`](../src/studio/app/modes/DeliverMode.jsx) | `/api/run` 失败返回 HTTP 200 且丢弃 `SpaceError.code`；`gate.blockers` 仅给拼装文本，逼迫前端用正则抠掉 `scheme-a#002`、`draft`、`H12`；同一个 `datasetName` 辅助函数在三处组件重复粘贴。 |
 | **6** | **服务端按历史批次而非职责切分** | [`src/server/studio.mjs`](../src/server/studio.mjs)、[`src/server/studio-api.mjs`](../src/server/studio-api.mjs) | 老接口（`?path=`、残留专用写接口 `/api/components`）在 `studio.mjs`，新接口在 1074 行的 `studio-api.mjs`；每个 SSE 连接独立创建 `fs.watch` + `120ms` 轮询定时器，高频请求重复读盘算 SHA-256。 |
+| **7** | **并行开发遗留的海量“过度防御”胶水** | 全仓 764 处 `?.`、37 处裸 `catch {}`（集中于 [`draw.js`](../src/studio/app/views/plan2d/draw.js)、[`locate.js`](../src/studio/app/core/locate.js)、[`store.js`](../src/studio/app/core/store.js)、[`AppShell.jsx`](../src/studio/app/shell/AppShell.jsx)） | 多 Agent 隔离开发时互不信任内部契约，每个文件各自写一套「猜 4 种多边形字段名、猜 3 层 model 嵌套、猜 5 种事件句柄键名、双轨受控/非受控签名、用 `try/catch {}` 静默吞掉纯函数异常、在纯浏览器组件判 `typeof window`」，既淹没核心逻辑，又掩盖真实契约 Bug。 |
 
 ---
 
@@ -101,7 +103,51 @@ flowchart TB
 
 ---
 
-## 3. 四大核心重构机制
+## 3. 五大核心重构机制（去防御先行）
+
+### 3.0 前置脱水机制：边界一次归一化，内部零过度防御（Parse at Boundary, Fail-Fast Inside）
+
+> **为什么必须在最前期（Wave R0，拆合模块之前）先删过度防御代码？**
+> 1. **避免把脏胶水搬进新内核**：若不先收窄数据形状就去拆 `controller` 或合并 `canvas2d`，`draw.js / pick.js / locate.js` 里三套“猜 4 种几何字段、猜 3 种选中格式、猜 2 层模型外壳”的防御分支会被原样抄进新引擎，新模块一出生就是臃肿的。
+> 2. **把“静默回退假数据”变成“单测立刻报错（Fail-Fast）”**：当前代码用 37 处裸 `catch {}` 包裹纯函数与状态选择器（例如 `try { return selectWorkingModel(state); } catch { return baseModel; }`），一旦重构搬迁漏改了字段名，界面不会报错，而是静默退回底图掩盖 Bug。先删掉内部伪防御，后续波次的任何接线偏差都会在单测里毫秒级暴露。
+
+```mermaid
+flowchart LR
+  subgraph Boundary ["唯一信任边界 (Boundary: Parse Once)"]
+    B_SRV["server/studio/read-model.mjs\n统一跑 prepareModel + 结构化 error.code/blocker.code"]
+    B_API["kernel/api.js & draft.js\n网络 JSON 解析 · localStorage 容错 · 归一化模型外壳"]
+  end
+
+  subgraph Inside ["Studio 内部纯信任区 (Internal: Zero Duck-Typing · Fail-Fast)"]
+    I_STORE["kernel/store.js & controller.js\n唯一 Action 签名 · 零 data??payload 双猜 · 零静默吞错"]
+    I_ENG["canvas2d/ & stage3d/ & locate.js\n直读标准 {floors, outer, holes} · 唯一 {kind, id} 选中态"]
+    I_UI["features/* & WorkbenchShell\n唯一 store 注入 · 按 code 查表渲染白话 · 零 typeof window"]
+  end
+
+  B_SRV -->|"标准响应契约"| B_API
+  B_API ==>|"唯一标准形状 (Canonical Shapes)"| I_STORE
+  I_STORE ==>|"确定性 Props"| I_UI & I_ENG
+```
+
+#### （1）Studio 内部六类对象的唯一标准形状（废除一切多态别名）
+
+| 对象 | 内部唯一合法形状（Canonical Shape） | 必须直接删除的过度防御代码 |
+|---|---|---|
+| **空间模型 `Model`** | `{schema: 'space-model/v1', defaults, floors: Floor[], cameras: Camera[]}`（在服务端读出口统一经 `prepareModel` 归一化） | 删 `state.remote?.model?.model \|\| state.remote?.model`；删 `locate.js` 中 `floorsOf` 把单层或裸对象猜成 `floors` 的 3 分支兜底。 |
+| **平面多边形 `Polygon`** | `{outer: [x, y][], holes: [x, y][][]}`（新砌墙在 `mergeDesign` 中已生成标准多边形，草稿橡皮筋仅读 `{a, b, thicknessMm}`） | 删 `plan2d/draw.js`（`polygonOf`）、`pick.js`（`normalizePolygon`）、`locate.js`（`polygonBounds`）各自手写的 `polygon / ring / footprint / outline` 四键循环递归猜测。 |
+| **选中目标 `Selection`** | `{kind: TargetKind, id: string} \| null`（框选多选仅作为工具内部局部数组 `batchIds: string[]`） | 删 `Plan2DView.jsx` 中既认数组 `selection[0]` 又认单对象的双形态兼容。 |
+| **检查与门禁项 `Issue / Blocker`** | `{code: string, severity: 'error' \| 'warn', target: {kind, id} \| null, message: string}` | 删 `ViewportHost.jsx` 中 `item?.handle ?? item?.object ?? item?.id` 三重猜测；删 `DeliverMode.jsx` 中 `scrubInternal / stripHandles / latinWords` 正则抠报错字符串。 |
+| **Store Action 与事件帧** | 每种 `action.type` 固定唯一字段名；SSE `store` 事件严格消费 `space-events/v1` 已定义字段 | 删 `store.js` 中全部 `action.data ?? action.payload`、`event?.versionSeq ?? event?.version` 及 `handles / uses / pulseHandles / handle / target` 五合一拼凑。 |
+| **外壳与视口组件 Props** | `WorkbenchShell` 固定接收 `{projectPath, store, controller}`；3D 预设字段统一叫 `cutWallLow` | 删 `AppShell.jsx` 的 `useStudioState(store, providedState, providedDispatch)` 受控/非受控双轨兼容壳与重抄的 30 行 `defaultState()`；删 `ViewportHost` 中 `raw.cutLow ?? raw.cutWallLow` 与 `LOCK_TABS` 多别名集合；删 `DeliverMode` 传中文 `{name: '交付'}` 再由 `AppShell` 正则检测静默 `delete params.name` 的左右手互搏代码。 |
+
+#### （2）“合法边界防御”与“内部过度防御”一刀切判准
+
+| 场景 | 判定 | 处理方式 |
+|---|---|---|
+| 网络 HTTP / SSE 帧 `JSON.parse`、`localStorage` 读写配额异常、外部 `.glb` / 底图图片缺失、服务端校验外部 URL 查询参数 | **合法边界防御（保留）** | 收拢在 `kernel/api.js`、`kernel/draft.js`、`Stage3DView` 资产加载器与 `server/studio/` 入口处，报错必须转译为明确状态或结构化 `SpaceError`。 |
+| 包裹纯函数（`selectWorkingModel`、`mergeDesign`、`resolveLevels`、`ringArea`）的 `try { ... } catch {}` | **过度防御（必删）** | 纯函数抛错说明内部数据契约已破损，必须直接让单测和开发控制台爆出调用栈，严禁静默吞错返回旧快照。 |
+| 仅在浏览器挂载的 `.jsx` 组件内判断 `typeof window !== 'undefined'`、`typeof ResizeObserver === 'function'` | **过度防御（必删）** | 纯逻辑已抽入零 DOM 的 `kernel/`，`.jsx` 视图层默认运行于现代浏览器（Chrome/Safari/Edge），直接调用标准 Web API。 |
+| 父组件已归一化的列表（如 `cameras`），子组件再合并 3 个来源去重一遍 | **过度防御（必删）** | 只在 `selectWorkingModel` 出口聚合并去重一次，下游视口直接只读消费 `model.cameras`。 |
 
 ### 3.1 三阶自治插槽协议（消灭“M6 套娃”与双右栏）
 
@@ -276,55 +322,57 @@ export const exampleTool = {
 2. **禁止组件私自请求与私写存储**：
    - 除 `kernel/api.js` 外，`src/studio/app/**` 内严禁出现 `fetch(` 或 `new EventSource(`；
    - 除 `kernel/draft.js`（及操作者偏好封装）外，视图组件严禁直接读写 `localStorage`。
-3. **单文件复杂度警戒线**：
+3. **禁止内部过度防御回潮（防静默吞错与多别名退化）**：
+   - 除明确登记的 4 类外部 IO 边界文件（`kernel/api.js`、`kernel/draft.js`、`server/studio/*`、外部资产加载）外，`src/studio/app/**` 内严禁出现吞掉异常的裸 `catch {}`；
+   - `src/studio/app/**` 内严禁出现 `action.data ?? action.payload` 等双键名兼容写法，`.jsx` 文件内严禁出现伪 SSR `typeof window` 判断。
+4. **单文件复杂度警戒线**：
    - `src/studio/app/**` 与 `src/server/studio/**` 新增或重构后的模块单文件不得超过 `550` 行（防止再次长出千行大泥球）。
-4. **继承全部既有红线**：
+5. **继承全部既有红线**：
    - 全局最多 1 个 `<canvas data-webgl="stage3d">`；写操作 100% 经 `POST /api/run`；首屏 `source.json` 整包请求次数 `= 0`；1280px 视口零横向溢出与文字挤压。
 
 ---
 
-## 6. 分波次重构 Roadmap（Wave R0 → Wave R4）
+## 6. 分波次重构 Roadmap（Wave R0 前置脱水 → Wave R4）
 
-遵循**“小步快跑、每波次独立可合入、全程保持 `npm run verify` 与 `npm run verify:browser` 全绿”**原则，拆解为 5 个渐进波次（其中 R1 与 R2 内部均支持双人/双 Agent 无文件冲突并行）：
+遵循**“先去防御脱水锁死内部契约，再拆合模块；每波次独立可合入、全程保持 `npm run verify` 与 `npm run verify:browser` 全绿”**原则，拆解为 5 个渐进波次：
 
 ```mermaid
 flowchart LR
-  subgraph R0 ["Wave R0 · 护栏与服务端拆平"]
-    W0A["R0-1 服务端拆为 4 模块\n统一 ?project= 与结构化错误码\n单项目共享 SSE Watcher + --watch"]
-    W0B["R0-2 新增 studio-arch.test.mjs\n静态拦截反向依赖与视图私自 fetch"]
+  subgraph R0 ["Wave R0 · 前置脱水: 去过度防御与内部契约锁死"]
+    W0A["R0-A 锁定 6 类内部唯一数据形状\n删 draw/pick/locate 三套多态猜几何\n删 store/ViewportHost 别名猜测与双签名"]
+    W0B["R0-B 清理 37 处静默裸 catch 与伪 SSR 防御\n补服务端 error.code / blocker.code 直透\n删 DeliverMode 正则洗字与 AppShell 参数暗改"]
+    W0C["R0-C 新增 studio-arch.test.mjs\n锁死分层依赖 · 禁私自 fetch · 禁静默裸 catch"]
   end
 
-  subgraph R1 ["Wave R1 · 内核收口 (两路并行)"]
-    W1A["R1-A 抽离 kernel/controller.js\n清空 AppShell 6 个取数 useEffect\n收编 commands.js 与 canvas/api.js"]
-    W1B["R1-B 统一 copy.js 白话字典\n接入 blocker.code 结构化门禁\n删掉正则洗字与重复 helper"]
+  subgraph R1 ["Wave R1 · 服务端拆平与内核收口 (两路并行)"]
+    W1A["R1-A 服务端拆为 4 模块\n移除 /api/components 专用写路由\n单项目共享 SSE Watcher + --watch"]
+    W1B["R1-B 抽离纯 JS kernel/controller.js\n清空 AppShell 6 个拉数 useEffect\n合并唯一 api.js 与 copy.js"]
   end
 
-  subgraph R2 ["Wave R2 · 外壳瘦身与去套娃"]
-    W2A["R2-A 废除 renderViewport 插槽透传\nAppShell 压至 <180 行纯网格壳\n清理 store.ui 与子视图重复开关"]
+  subgraph R2 ["Wave R2 · 外壳极薄化与去套娃 (两路并行)"]
+    W2A["R2-A 废除 renderViewport 插槽透传\nWorkbenchShell 压至 <180 行纯网格壳\n清退 store.ui 冗余视口开关"]
     W2B["R2-B 落地三阶 Feature 插槽协议\n拆出 Baseline 右抽屉进全局检视栏\n待核清单与索引接入统一 store"]
   end
 
   subgraph R3 ["Wave R3 · 唯一 2D 制图内核合流"]
-    W3A["R3-1 提炼 canvas2d/ 共享图层管线\n(underlay / cad / model / rulers / pick)"]
-    W3B["R3-2 迁移 traceTools 与 designTools\n退役旧 canvas/ 目录 (净减 ~1500 行)"]
+    W3["提炼 canvas2d/ 共享图层管线与可插拔 Tool\n迁移 traceTools / designTools\n退役旧 canvas/ 目录 (再减 ~1500 行)"]
   end
 
-  subgraph R4 ["Wave R4 · 分包性能与收口验收"]
-    W4["esbuild 代码分割懒加载 Three.js\n按 seq 服务端快照缓存\n全套浏览器冒烟与文档归档"]
+  subgraph R4 ["Wave R4 · 分包缓存与收口验收"]
+    W4["esbuild 代码分割懒加载 Three.js\n服务端按 seq 快照缓存\n清零豁免名单与全套冒烟归档"]
   end
 
-  W0A & W0B ==> W1A & W1B
+  W0A & W0B & W0C ==> W1A & W1B
   W1A & W1B ==> W2A & W2B
-  W2A & W2B ==> W3A --> W3B
-  W3B ==> W4
+  W2A & W2B ==> W3 ==> W4
 ```
 
 ### 6.1 逐波次交付清单与并行文件边界
 
 | 波次 | 子任务（可并行槽位） | 独占修改文件范围 | 核心交付物 | 波次验收门禁 |
 |---|---|---|---|---|
-| **Wave R0**<br>护栏与服务端拆平 | **R0-1 服务端重构**<br>**R0-2 架构单测**（两项零冲突并行） | • R0-1：`src/server/**`, `src/cli/commands/studio.mjs`, `tests/studio.test.mjs`, `tests/studio-stream.test.mjs`<br>• R0-2：`tests/studio-arch.test.mjs`（新，初版带迁移白名单，随 R1–R3 逐项清零白名单） | 1. `studio-api.mjs` 拆为 `index / read-model / read-geometry / stream-hub` 4 模块；<br>2. `/api/run` 完整返回 `{code, message, details}`，`gate.blockers` 返回枚举 `code`；<br>3. 移除 `/api/components` 专用写路由；<br>4. 单项目共享 SSE Watcher + `space studio --watch` 热更新。 | `npm test` + `node src/checks/studio.mjs examples/design-sample/project.json` 全绿；多开 3 个 SSE 连接验证服务端仅建 1 个 `fs.watch`。 |
-| **Wave R1**<br>前端内核收口 | **R1-A 控制器与 API 归一**<br>**R1-B 结构化白话字典**（两路并行） | • R1-A：`src/studio/app/kernel/{api,router,store,draft,commands,controller,locate}.js`, `src/studio/app/canvas/api.js`（删）<br>• R1-B：`src/studio/app/kernel/copy.js`, `src/studio/app/modes/DeliverMode.jsx`, `tests/studio-core.test.mjs` | 1. 合并唯一 `kernel/api.js`；<br>2. 实现 `kernel/controller.js` 统一接管路由预取（含 `compare` 并行拉 `diff + rightModel`）与 `commands.js` 写操作编排；<br>3. 删除 `DeliverMode` 正则洗字与三处重复 `datasetName`，全部改查 `copy.js`。 | `node --test tests/studio-core.test.mjs` 覆盖路由切换竞态取消、草稿冲突保留与错误码映射；`npm run verify` 全绿。 |
-| **Wave R2**<br>外壳极薄化与去套娃 | **R2-A 外壳与方案/交付域**<br>**R2-B 原始房况去套娃**（两路并行） | • R2-A：`src/studio/app/main.jsx`, `src/studio/app/shell/**`, `src/studio/app/features/{design,deliver}/**`, 删除 `ViewportHost.jsx`<br>• R2-B：`src/studio/app/features/baseline/**`, `src/studio/app/canvas/{properties,queue,layers}.jsx` | 1. 废除 `renderViewport / renderPlan2D` 插槽，`WorkbenchShell.jsx` 瘦身至 `< 180` 行；<br>2. 清理 `store.ui` 中与 `Stage3DView / CompareView` 重复的状态；<br>3. `Baseline` 右抽屉正式迁入全局右检视栏，`SurveyChecklist` 与 `GeometryIndex` 接入统一 `controller/store`。 | `npm run verify:browser`（`studio.mjs` + `annotation.mjs` + `underlay.mjs`）全绿；DOM 断言 `baseline` 模式下全局仅 1 个右栏与 1 个底栏。 |
-| **Wave R3**<br>唯一 2D 引擎合流 | **R3-1 图层管线提炼**<br>**R3-2 工具插件迁移与退役** | `src/studio/app/canvas2d/**`（新）、`src/studio/app/features/{baseline,design}/**`、删除旧 `src/studio/app/canvas/` 与 `src/studio/app/views/plan2d/` | 1. 落地共享 `PlanCanvas.jsx` 与 `underlay / cad-entities / space-model / design-overlay / rulers` 图层管线；<br>2. 原始房况补画迁为 `traceTools`，方案微调迁为 `designTools`，共用 `pick.js` 与 `domain/snapping.mjs`；<br>3. 彻底删除旧 `canvas/` 目录，清零 `studio-arch.test.mjs` 全部临时豁免。 | 标注补画冒烟（`annotation.mjs`）、底图对齐冒烟（`underlay.mjs`）、方案微调与双稿同步对比冒烟（`studio.mjs`）全绿；净减代码 `>= 1,500` 行。 |
+| **Wave R0**<br>前置脱水：去过度防御与契约锁死 | **R0-A 数据形状收窄**<br>**R0-B 清退裸 catch 与正则洗字**<br>**R0-C 架构静态门禁**（三路可并行） | • R0-A：`src/studio/app/core/{store,locate}.js`, `src/studio/app/views/{ViewportHost.jsx,shared/pick.js,plan2d/draw.js,plan2d/Plan2DView.jsx}`<br>• R0-B：`src/server/{studio,studio-api}.mjs`, `src/studio/app/core/copy.js`, `src/studio/app/shell/{AppShell,InspectorPane}.jsx`, `src/studio/app/modes/DeliverMode.jsx`<br>• R0-C：`tests/studio-arch.test.mjs`（新） | 1. 锁定 `Model / Polygon / Selection / Issue / Action / Props` 6 类唯一内部形状，删掉 `draw/pick/locate` 三套多态几何猜测与 `store` 多别名兜底；<br>2. 清理纯函数与状态层静默裸 `catch {}`、`.jsx` 伪 SSR `typeof window`、`AppShell` 受控/非受控双轨签名与参数暗改；<br>3. 服务端补齐 `error.code` 与 `blocker.code` 直透，删除 `DeliverMode` 正则抠报错与 3 处重复 `datasetName`；<br>4. 上线 `studio-arch.test.mjs` 拦截过度防御回潮。 | **不动目录结构先净减 ~900 行防御噪音**；`npm run verify` + `npm run verify:browser` 全绿；故意传入非法字段时单测立即 Fail-Fast 报错而非静默吞掉。 |
+| **Wave R1**<br>服务端拆平与前端内核收口 | **R1-A 服务端 4 模块拆平**<br>**R1-B 纯 JS 控制器与 API 归一**（两路零冲突并行） | • R1-A：`src/server/**`, `src/cli/commands/studio.mjs`, `tests/studio.test.mjs`, `tests/studio-stream.test.mjs`<br>• R1-B：`src/studio/app/kernel/{api,router,store,draft,commands,controller,copy,locate}.js`, 删除 `src/studio/app/canvas/api.js`, `tests/studio-core.test.mjs` | 1. `studio-api.mjs` 拆为 `index / read-model / read-geometry / stream-hub` 4 模块，移除 `/api/components` 专用写路由；<br>2. 单项目共享 SSE Watcher + `space studio --watch` 热更新；<br>3. 合并唯一 `kernel/api.js`，实现 `kernel/controller.js` 统一接管路由预取（含 `compare` 并行拉 `diff + rightModel`）与 `commands.js` 动作编排。 | 多开 3 个 SSE 连接验证服务端仅建 1 个 `fs.watch`；`studio-core.test.mjs` 覆盖竞态取消与草稿隔离；`npm run verify` 全绿。 |
+| **Wave R2**<br>外壳极薄化与去套娃 | **R2-A 外壳与方案/交付域**<br>**R2-B 原始房况去套娃**（两路并行） | • R2-A：`src/studio/app/main.jsx`, `src/studio/app/shell/**`, `src/studio/app/features/{design,deliver}/**`, 删除 `ViewportHost.jsx`<br>• R2-B：`src/studio/app/features/baseline/**`, `src/studio/app/canvas/{properties,queue,layers}.jsx` | 1. 废除 `renderViewport / renderPlan2D` 插槽，`WorkbenchShell.jsx` 瘦身至 `< 180` 行纯布局；<br>2. 清理 `store.ui` 中与 `Stage3DView / CompareView` 重复的状态；<br>3. `Baseline` 右抽屉正式迁入全局右检视栏，`SurveyChecklist` 与 `GeometryIndex` 接入统一 `controller/store`。 | `npm run verify:browser`（`studio.mjs` + `annotation.mjs` + `underlay.mjs`）全绿；DOM 断言 `baseline` 模式下全局仅 1 个右栏与 1 个底栏。 |
+| **Wave R3**<br>唯一 2D 引擎合流 | 单路或串行两小步（图层管线 → 工具迁移） | `src/studio/app/canvas2d/**`（新）、`src/studio/app/features/{baseline,design}/**`、删除旧 `src/studio/app/canvas/` 与 `src/studio/app/views/plan2d/` | 1. 落地共享 `PlanCanvas.jsx` 与 `underlay / cad-entities / space-model / design-overlay / rulers` 图层管线；<br>2. 原始房况补画迁为 `traceTools`，方案微调迁为 `designTools`，共用 `pick.js` 与 `domain/snapping.mjs`；<br>3. 彻底删除旧 `canvas/` 目录，清零 `studio-arch.test.mjs` 全部迁移豁免。 | 标注补画冒烟（`annotation.mjs`）、底图对齐冒烟（`underlay.mjs`）、方案微调与双稿同步对比冒烟（`studio.mjs`）全绿；再净减重复代码 `>= 1,500` 行。 |
 | **Wave R4**<br>分包缓存与收口 | 单路收尾 | `src/server/studio/{index,read-model}.mjs`, `src/studio/app/features/design/**`, `src/checks/studio.mjs`, `docs/{studio,design-studio-tech,roadmap}.md` | 1. 开启 esbuild `splitting: true` 动态懒加载 `stage3d`（首屏 2D 包体立降 ~60%）；<br>2. 服务端启用基于 `events.jsonl` `seq` 的读模型内存缓存；<br>3. 同步更新技术文档并归档旧描述。 | 首屏 `baseline / plan2d` 不加载 `three` chunk，切 `stage3d / split` 无缝加载且 WebGL 实例数 `<= 1`；全量门禁 `npm run verify && npm run bench:index && npm run verify:browser` 全绿。 |

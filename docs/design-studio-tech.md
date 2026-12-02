@@ -3,7 +3,7 @@
 配套：[产品与交互架构方案](design-studio.md)、[本地工作台现状](studio.md)、[标注画布技术方案](annotation-canvas-tech.md)、[架构设计](architecture.md)、[契约与存储](storage.md)、[开发与调试](contributing.md)。
 实现：[`src/studio/app/`](../src/studio/app/)、[`src/server/studio-api.mjs`](../src/server/studio-api.mjs)，浏览器端到端冒烟：[`src/checks/studio.mjs`](../src/checks/studio.mjs)。
 
-> 状态：**M7 已落地**。文中列出的 `space-design-payload/v1`、`design.patch`、`design.rebase`、`/api/designs`、`/api/diff`、`/api/stream` 均已实现并通过冒烟（见 §7 与 §12）。
+> 状态：**M7 已落地**。文中列出的 `space-design-payload/v1`、`design.patch`、`design.rebase`、`/api/designs`、`/api/diff`、`/api/stream` 均已实现并通过冒烟（见 §7 与 §12）。下一阶段对双 2D 画布、上帝组件 `AppShell` 与服务端单文件的模块化减法演进见 **[Studio 架构收敛与重构方案（Wave R0–R4）](studio-refactor.md)**。
 
 ---
 

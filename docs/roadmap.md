@@ -230,6 +230,18 @@
 - **P3 版本级 3D 白模与二三维联动**（已落地）：复用内置 `three` 的单实例 WebGL 舞台（直接消费内存合并模型，含剖低/爆炸/漫游/拆改幽灵对比）与 `2D·3D` 同屏联动、固定机位视锥交互。
 - **P4 方案比选与跨集变基**（已落地）：跨版本/跨方案同步双视口对比与面积/工程量得失表、`d1 → d2` 变基预演与失效重挂。
 
+## M7.5 候选：设计工作台架构收敛与唯一 2D 内核统一
+
+目标：在不改变 M7 产品闭环与不引新依赖的前提下，消除 M6 标注画布与 M7 五区外壳叠加产生的「应用套应用（双右栏/双底栏）、两套 2D 画布重复维护、6 层插槽透传与服务端千行单文件」问题，把 `src/studio` + `src/server` 收敛为边界清晰的单向分层模块。完整架构图、文件迁移映射与并行波次见 [设计工作台架构收敛与重构方案](studio-refactor.md)。
+
+分波次推进（遵循「先去过度防御锁死内部契约，再拆合模块」，每波次独立可合入并保持 `verify` 与 `verify:browser` 全绿）：
+
+- [ ] **Wave R0（前置脱水：去过度防御与契约锁死，三路并行）**：锁定 `Model / Polygon / Selection / Issue / Action / Props` 6 类内部唯一数据形状，删除 `draw / pick / locate` 三套多态几何猜测与 `store` 多别名兜底；清理纯逻辑层静默裸 `catch {}`、`.jsx` 伪 SSR 判断、`AppShell` 受控/非受控双轨签名与参数暗改；服务端补齐结构化 `error.code / blocker.code` 直透并删掉 `DeliverMode` 正则抠报错（单步先净减 ~900 行防御胶水）；上线 `tests/studio-arch.test.mjs` 静态守卫。
+- [ ] **Wave R1（服务端拆平与前端内核收口，两路并行）**：`studio-api.mjs` 拆为 `index / read-model / read-geometry / stream-hub` 四模块，移除 `/api/components` 专用写接口，单项目共享 SSE Watcher + `space studio --watch` 热更新；合并唯一 `kernel/api.js`，抽离纯 JS `kernel/controller.js` 统一接管路由预取（含 `compare` 并行取数）与 `commands.js` 写操作编排。
+- [ ] **Wave R2（外壳极薄化与去套娃，两路并行）**：废除 `renderViewport / renderPlan2D` 透传插槽，`WorkbenchShell.jsx` 压至 `< 180` 行纯布局；落地 `{Toolbar, Stage, Inspector}` 三阶插槽协议，将 `Baseline` 原画布内置右抽屉迁入全局右检视栏。
+- [ ] **Wave R3（唯一 `canvas2d` 制图引擎合流）**：提炼共享 `PlanCanvas.jsx` 图层管线（`underlay / cad-entities / space-model / design-overlay / rulers`）与可插拔 `traceTools / designTools`，退役旧 `src/studio/app/canvas/` 目录（净减 ~1,500+ 行重复代码）。
+- [ ] **Wave R4（分包缓存与收口）**：开启 esbuild 代码分割按需懒加载 `stage3d`（Three.js）；服务端启用按 `events.jsonl` `seq` 的内存读快照缓存；清零架构静态扫描临时豁免并归档文档。
+
 ## M8 远期：深化三维对照、几何锁画廊与工程图种扩展
 
 目标：承接 `plan-to-3d`、`design-to-3d-sync`、`design-image-render` 全链路视觉验收与深化施工图。
@@ -251,7 +263,8 @@
 | `render.interior` | 需要栅格渲染器（Blender / three 离屏） |
 | 存储实现切换 | 等多人并发需求；与「文件是事实源」的决策冲突，不提前做 |
 | 现有项目迁移 | 属使用者项目目录，仓库内不涉及 |
-| 设计工作台（M7/M8） | 缺 `space-design-payload/v1`、`design.patch` 与 `/api/stream` 实时流底座；见 [M7 候选](#m7-候选多模态设计工作台与-cli-实时协同v2) |
+| 工作台架构收敛（M7.5） | M7 功能已闭环，待按 Wave R0–R4 拆平服务端、去套娃并合流唯一 `canvas2d` 引擎；见 [Studio 重构方案](studio-refactor.md) |
+| 深化三维与几何锁（M8） | 待接入版本级 `.glb` 同台切换与固定机位底图/效果图实拍比对 |
 
 这张表就是下一步的输入：前两项要的是数据契约决策，第三项要的是技术选型。
 
