@@ -5,10 +5,10 @@
 //   - 2D/3D/分屏/对比/图纸五个模态共用同一份合并模型与同一套选中状态；
 //   - 分屏与对比的平面一律通过 renderPlan2D 插槽注入 Plan2DView，视口之间不互相 import；
 //   - 三维只走 stage3d/singleton.js 的全局唯一 WebGL 舞台，任何时刻最多一个 WebGL canvas；
-//   - 对比右侧模型只读 GET /api/model，绝不落盘、绝不写 output/。
+//   - 对比右侧模型由内核层控制器统一拉取后同步传入，视口内零私有请求。
 import {h, Fragment} from 'preact';
-import {useEffect, useMemo, useState} from 'preact/hooks';
-import {fileUrl, getJson} from '../core/transport.js';
+import {useMemo} from 'preact/hooks';
+import {fileUrl} from '../core/transport.js';
 import {modalityLabel, versionLabel} from '../core/copy.js';
 import {Plan2DView} from './plan2d/Plan2DView.jsx';
 import {Stage3DView} from './stage3d/Stage3DView.jsx';
@@ -92,34 +92,11 @@ export function ViewportHost(props) {
     onCameraSelect = null
   } = props || {};
 
-  const [rightModel, setRightModel] = useState(null);
-  const [rightError, setRightError] = useState('');
-
   const targetScheme = compareOptions?.targetScheme ?? null;
   const targetSeq = Number.isInteger(compareOptions?.targetSeq) ? compareOptions.targetSeq : null;
-
-  // 对比右侧：按目标稿次单独取一次合并模型（只读端点，不落盘）。
-  useEffect(() => {
-    if (modality !== 'compare' || !projectPath || !targetScheme || !targetSeq) {
-      setRightModel(null);
-      setRightError('');
-      return undefined;
-    }
-    let dead = false;
-    setRightError('');
-    const query = new URLSearchParams({project: projectPath, scheme: targetScheme, seq: String(targetSeq)});
-    getJson(`/api/model?${query.toString()}`)
-      .then((data) => {
-        if (!dead) setRightModel(data?.model ?? null);
-      })
-      .catch((error) => {
-        if (!dead) {
-          setRightModel(null);
-          setRightError(error?.message || '对比稿读取失败');
-        }
-      });
-    return () => { dead = true; };
-  }, [modality, projectPath, targetScheme, targetSeq]);
+  // 对比右侧模型与错误都由控制器写进 store，视图只做纯受控渲染。
+  const rightModel = compareOptions?.rightModel ?? null;
+  const rightError = compareOptions?.rightError ?? '';
 
   const cameras = useMemo(() => camerasOf(model), [model]);
   const errorIds = useMemo(() => errorIdsOf(issues), [issues]);

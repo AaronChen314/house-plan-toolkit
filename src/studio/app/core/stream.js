@@ -79,6 +79,12 @@ export function connectProjectStream(projectPath, handlers = {}, {
     handlers.onLock?.(data, event);
   });
 
+  // 开发态 `space studio --watch` 增量重编完成后推这个事件，浏览器整页重载。
+  bind('reload', (event) => {
+    if (closed) return;
+    handlers.onReload?.(parseEventData(event, handlers.onError), event);
+  });
+
   function disconnect() {
     if (closed) return;
     closed = true;

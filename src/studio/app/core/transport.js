@@ -57,3 +57,29 @@ export async function runAction(project, capability, params = {}, {fetchImpl = g
   }
   return data;
 }
+
+// 视口几何分页：画布只拿当前包围盒内的折线点，不传整包 source.json。
+export async function loadGeometry(project, box, {
+  limit = 3000,
+  signal,
+  source = 'output/cad/source.json',
+  fetchImpl = globalThis.fetch
+} = {}) {
+  const query = new URLSearchParams({
+    project,
+    limit: String(limit),
+    path: source
+  });
+  if (Array.isArray(box) && box.length === 4) query.set('box', box.join(','));
+  return getJson(`/api/geometry?${query.toString()}`, {fetchImpl, signal});
+}
+
+// 可选附属文件：不存在（404）属正常空态，其余错误必须原样抛出供上层提示。
+export async function loadOptionalJson(project, rel, {fetchImpl = globalThis.fetch} = {}) {
+  try {
+    return await getJson(fileUrl(project, rel), {fetchImpl});
+  } catch (error) {
+    if (error?.status === 404) return null;
+    throw error;
+  }
+}
