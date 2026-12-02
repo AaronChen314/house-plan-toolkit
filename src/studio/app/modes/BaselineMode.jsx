@@ -80,7 +80,12 @@ export function BaselineMode({projectPath = '', project = null, state, actions, 
         {subview === 'canvas' && (
           <div class="baseline-canvas">
             {project ? (
-              <CanvasPanel projectPath={projectPath} project={project} />
+              <CanvasPanel
+                projectPath={projectPath}
+                project={project}
+                activeDataset={dataset || ''}
+                onDatasetChange={(next) => actions.navigate({workMode: 'baseline', dataset: next, subview: 'canvas'})}
+              />
             ) : (
               <div class="stage-placeholder" data-testid="canvas-empty">
                 <div class="placeholder-title">还没有打开项目</div>

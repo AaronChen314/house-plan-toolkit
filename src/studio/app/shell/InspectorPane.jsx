@@ -149,6 +149,92 @@ export function InspectorPane({state, project, projectPath = '', view, model, me
   };
   const runNext = nextActionMap[next.actionId] || (() => actions.setTab('checks'));
 
+  const nextCard = (
+    <div class={`next-card ${toneClass(next.tone)}`}>
+      <div class="nc-top">
+        <span class="nc-label">{next.label}</span>
+        <button class="nc-collapse" type="button" title="收起右栏" onClick={actions.toggleRight}>收起 ▸</button>
+      </div>
+      <div class="nc-title">{next.title}</div>
+      <div class="nc-desc">{next.desc}</div>
+      <div class="nc-actions">
+        <button
+          class={`btn sm ${next.tone === 'danger' ? 'primary' : ''}`}
+          type="button"
+          data-testid="next-step-action"
+          disabled={Boolean(busy)}
+          onClick={runNext}
+        >
+          {next.actionLabel}
+        </button>
+      </div>
+    </div>
+  );
+
+  // 原始房况模式不使用方案设计的三个页签：画布的属性 / 未识别 / 图层抽屉
+  // 通过插槽挂进这一栏，屏幕上不再并排出现第二个边栏。
+  const subview = state.route?.subview || 'canvas';
+  if (mode === 'baseline') {
+    const baselineDataset = datasets.find(item => item?.id === (state.route?.dataset || datasets[0]?.id)) || null;
+    const baselineDatasetId = baselineDataset?.id || state.route?.dataset || datasets[0]?.id;
+    const gotoBaseline = (nextSubview) => actions.navigate({workMode: 'baseline', dataset: baselineDatasetId, subview: nextSubview});
+
+    return (
+      <aside class="inspector">
+        {nextCard}
+        {subview === 'canvas' ? (
+          <div id="studio-baseline-inspector-slot" class="baseline-inspector-slot" data-testid="baseline-inspector-slot" />
+        ) : (
+          <div class="insp-body">
+            {errorText && (
+              <section class="sec-box warn-box">
+                <div class="sec-title"><span>{errorGuidance(errorText).title}</span></div>
+                <div class="sec-text">{errorGuidance(errorText).detail}</div>
+              </section>
+            )}
+            <section class="sec-box">
+              <div class="sec-title">
+                <span>原始房况核对</span>
+                {baselineDataset && (
+                  <span class={`tag ${baselineDataset.status === 'confirmed' ? 'confirmed' : 'draft'}`}>
+                    {datasetStatusLabel(baselineDataset.status)}
+                  </span>
+                )}
+              </div>
+              <div class="sec-text">当前底图：{describeDatasetLabel(datasets, baselineDatasetId)}</div>
+              {!baselineDataset && <div class="sec-text muted">还没有导入房况底图。</div>}
+              {baselineDataset && (
+                <div class="kv">
+                  <span class="k">待确认参数</span>
+                  <span class="v mono">{baselineDataset.pendingConfirmations || 0} 项</span>
+                  <span class="k">未识别内容</span>
+                  <span class="v mono">{baselineDataset.unrecognizedCount || 0} 处</span>
+                  <span class="k">当前子视图</span>
+                  <span class="v">{subview === 'confirm' ? '逐项确认参数' : '几何索引'}</span>
+                </div>
+              )}
+              <div class="sec-text muted">
+                {subview === 'confirm'
+                  ? '一次只确认一项，必须写清依据；这里的修正会同步给所有设计方案。'
+                  : '几何索引只读：按视口范围取图元，用来核对图纸识别覆盖率。'}
+              </div>
+              <div class="sec-actions">
+                <button class="btn sm" type="button" onClick={() => gotoBaseline('canvas')}>去标注画布核对</button>
+                {subview === 'confirm'
+                  ? <button class="btn sm" type="button" onClick={() => gotoBaseline('index')}>看几何索引</button>
+                  : <button class="btn sm" type="button" onClick={() => gotoBaseline('confirm')}>逐项确认参数</button>}
+              </div>
+            </section>
+            <section class="sec-box">
+              <div class="sec-title"><span>核对完成后</span></div>
+              <div class="sec-text muted">房况核实清楚后回到方案设计，拆改与出图都会使用同一份实测尺寸。</div>
+            </section>
+          </div>
+        )}
+      </aside>
+    );
+  }
+
   const summaryRows = buildChangeRows(payload, model, view);
 
   function applyWallAction(target, item) {
@@ -211,28 +297,9 @@ export function InspectorPane({state, project, projectPath = '', view, model, me
 
   return (
     <aside class="inspector">
-      <div class={`next-card ${toneClass(next.tone)}`}>
-        <div class="nc-top">
-          <span class="nc-label">{next.label}</span>
-          <button class="nc-collapse" type="button" title="收起右栏" onClick={actions.toggleRight}>收起 ▸</button>
-        </div>
-        <div class="nc-title">{next.title}</div>
-        <div class="nc-desc">{next.desc}</div>
-        <div class="nc-actions">
-          <button
-            class={`btn sm ${next.tone === 'danger' ? 'primary' : ''}`}
-            type="button"
-            data-testid="next-step-action"
-            disabled={Boolean(busy)}
-            onClick={runNext}
-          >
-            {next.actionLabel}
-          </button>
-        </div>
-      </div>
+      {nextCard}
 
-      {mode !== 'baseline' && (
-        <div class="insp-tabs" role="tablist">
+      <div class="insp-tabs" role="tablist">
           {tabDefs.map(item => (
             <button
               key={item.id}
@@ -249,8 +316,7 @@ export function InspectorPane({state, project, projectPath = '', view, model, me
               )}
             </button>
           ))}
-        </div>
-      )}
+      </div>
 
       <div class="insp-body">
         {errorText && (
@@ -258,43 +324,6 @@ export function InspectorPane({state, project, projectPath = '', view, model, me
             <div class="sec-title"><span>{errorGuidance(errorText).title}</span></div>
             <div class="sec-text">{errorGuidance(errorText).detail}</div>
           </section>
-        )}
-
-        {mode === 'baseline' && (
-          <Fragment>
-            <section class="sec-box">
-              <div class="sec-title"><span>原始房况核对进度</span></div>
-              {datasets.length === 0 && <div class="sec-text muted">还没有导入房况底图。</div>}
-              {datasets.map(item => (
-                <div key={item.id} class="row-line">
-                  <div class="row-main">
-                    <strong>{describeDatasetLabel(datasets, item.id)}</strong>
-                    <span class="row-sub">
-                      {item.pendingConfirmations ? `${item.pendingConfirmations} 项待确认` : '尺寸与结构已核对'}
-                      {item.unrecognizedCount ? ` · ${item.unrecognizedCount} 处未识别` : ''}
-                    </span>
-                  </div>
-                  <span class={`tag ${item.status === 'confirmed' ? 'confirmed' : 'draft'}`}>
-                    {datasetStatusLabel(item.status)}
-                  </span>
-                </div>
-              ))}
-              <div class="sec-actions">
-                <button class="btn sm" type="button" onClick={() => actions.navigate({workMode: 'baseline', dataset: state.route?.dataset, subview: 'canvas'})}>
-                  去标注画布核对
-                </button>
-                <button class="btn sm" type="button" onClick={() => actions.navigate({workMode: 'baseline', dataset: state.route?.dataset, subview: 'confirm'})}>
-                  逐项确认参数
-                </button>
-              </div>
-            </section>
-            <section class="sec-box">
-              <div class="sec-title"><span>核对完成后</span></div>
-              <div class="sec-text muted">
-                这里的修正会同步给所有设计方案。房况核实清楚后回到方案设计，拆改与出图都会使用同一份实测尺寸。
-              </div>
-            </section>
-          </Fragment>
         )}
 
         {mode !== 'baseline' && tab === 'overview' && !selection && (

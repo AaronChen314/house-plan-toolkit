@@ -1,9 +1,10 @@
 // 标注画布：一个视图里完成补画、指派、标记与判无效。
 // 坐标只在 camera.js 里换算；几何规则一律调 domain（吸附、门窗、墙环），不在这里重写。
 import {h} from 'preact';
+import {createPortal} from 'preact/compat';
 import {useEffect, useMemo, useRef, useState} from 'preact/hooks';
 import {fitBox, panBy, scaleLabel, toModel, zoomAt} from './camera.js';
-import {fileUrl, loadGeometry, loadJson, runCapability} from './api.js';
+import {fileUrl, getJson, runAction} from '../core/transport.js';
 import {drawScene, pickEntity} from './render-canvas.js';
 import {Overlay, wallToDraft} from './overlay.jsx';
 import {Properties} from './properties.jsx';
@@ -16,6 +17,19 @@ import {kindLabel} from '../../../contracts/components.mjs';
 
 const ACTOR_KEY = 'space.canvas.actor.v1';
 const DRAFT_SCHEMA = 'space-canvas-draft/v1';
+// 取数统一走 core/transport.js，这里只留本画布专用的两个薄封装。
+function loadJson(project, rel) {
+  return getJson(fileUrl(project, rel));
+}
+
+// box: [minx, miny, maxx, maxy]；不传只取摘要（总数与范围）。
+function loadGeometry(project, box, {limit = 3000, signal, source = 'output/cad/source.json'} = {}) {
+  if (!source) return Promise.resolve({available: false, reason: '还没有图元索引：先跑 cad.inspect', rows: [], total: 0, bounds: null});
+  const params = new URLSearchParams({project, path: source});
+  if (box) params.set('box', box.map((v) => Math.round(v)).join(','));
+  params.set('limit', String(limit));
+  return getJson(`/api/geometry?${params}`, {signal});
+}
 
 const dist = (a, b) => Math.hypot(b[0] - a[0], b[1] - a[1]);
 
@@ -58,7 +72,7 @@ function projectOnWall(host, p) {
   return [Math.round((from[0] + t * dx) * 10) / 10, Math.round((from[1] + t * dy) * 10) / 10];
 }
 
-export function CanvasPanel({projectPath, project}) {
+export function CanvasPanel({projectPath, project, activeDataset = '', onDatasetChange = null}) {
   const files = project?.files || [];
   const datasets = datasetsOf(files);
   const [dataset, setDataset] = useState(datasets[0] || '');
@@ -98,6 +112,8 @@ export function CanvasPanel({projectPath, project}) {
   const [rubberInput, setRubberInput] = useState(null);
   const [thickness, setThickness] = useState(200);
   const [mousePoint, setMousePoint] = useState(null);
+  const [drawerHost, setDrawerHost] = useState(null);
+  const syncedDatasetRef = useRef('');
 
   const stageRef = useRef(null);
   const canvasRef = useRef(null);
@@ -133,6 +149,14 @@ export function CanvasPanel({projectPath, project}) {
     if (!dataset || !datasets.includes(dataset)) setDataset(datasets[0]);
   }, [datasets.join(',')]);
 
+  // 外层 BaselineMode 的底图路由是唯一真相：路由里的 dataset 变了，画布内部状态跟上。
+  // 只在 activeDataset 本身变化时同步，画布内下拉框选的值不会被下一次渲染抹掉。
+  useEffect(() => {
+    if (!activeDataset || activeDataset === syncedDatasetRef.current) return;
+    syncedDatasetRef.current = activeDataset;
+    if (datasets.includes(activeDataset)) setDataset(activeDataset);
+  }, [activeDataset, datasets.join(',')]);
+
   // 模型与构件类别
   useEffect(() => {
     if (!dataset) { setModel(null); return; }
@@ -164,11 +188,24 @@ export function CanvasPanel({projectPath, project}) {
       img.onload = () => !dead && setUnderlay({meta, image: img});
       img.onerror = () => !dead && setUnderlay({meta: null, image: null});
       img.src = fileUrl(projectPath, meta.file);
-    });
+    }).catch(() => !dead && setUnderlay({meta: null, image: null}));
     return () => { dead = true; };
   }, [projectPath, files.join(',')]);
 
   useEffect(() => { setUnderlayShift({dx: 0, dy: 0}); }, [underlay.meta?.file]);
+
+  // 五区工作台里，右栏 InspectorPane 提供全局唯一的检视插槽；插槽会随右栏折叠出现/消失，
+  // 所以跟着 DOM 同步，画布自己只负责把抽屉挂过去。
+  useEffect(() => {
+    const sync = () => {
+      const host = document.getElementById('studio-baseline-inspector-slot');
+      setDrawerHost(prev => (prev === host ? prev : host));
+    };
+    sync();
+    const observer = new MutationObserver(sync);
+    observer.observe(document.body, {childList: true, subtree: true});
+    return () => observer.disconnect();
+  }, []);
 
   // 首次进入：用模型 + 图元范围拟合视图
   useEffect(() => {
@@ -268,7 +305,7 @@ export function CanvasPanel({projectPath, project}) {
     if (!dataset) return;
     setQueueLoading(true); setQueueError('');
     try {
-      const r = await runCapability({project: projectPath, capability: 'annotation.queue', params: {dataset, floor: floorId || undefined}});
+      const r = await runAction(projectPath, 'annotation.queue', {dataset, floor: floorId || undefined});
       setQueue(r.data);
       setMarks(r.data?.marks || []);
     } catch (e) { setQueueError(e.message); }
@@ -699,7 +736,7 @@ export function CanvasPanel({projectPath, project}) {
     try {
       localStorage.setItem(ACTOR_KEY, actor.trim());
       const items = draft.map(d => toTraceItem(d, note.trim())).filter(Boolean);
-      const r = await runCapability({project: projectPath, capability: 'annotation.trace', params: {dataset, floor: floorId, items, actor: actor.trim(), note: note.trim()}});
+      const r = await runAction(projectPath, 'annotation.trace', {dataset, floor: floorId, items, actor: actor.trim(), note: note.trim()});
       setMessage(r.summary);
       setDraft([]); pastRef.current = []; futureRef.current = [];
       setSelection([]); setRubberBoth(null);
@@ -718,13 +755,10 @@ export function CanvasPanel({projectPath, project}) {
     if (!text) { setError('写一句"这里是什么"再保存'); return; }
     setBusy(true); setError('');
     try {
-      const r = await runCapability({
-        project: projectPath, capability: 'annotation.mark',
-        params: {
-          dataset, action: 'add',
-          marks: [{floor: floorId, shape: {kind: 'rect', ring: markInput.ring}, note: text, guess: markGuess ? {kind: markGuess, label: ''} : null}],
-          actor: actor.trim(), basis: (markBasis || '').trim() || text
-        }
+      const r = await runAction(projectPath, 'annotation.mark', {
+        dataset, action: 'add',
+        marks: [{floor: floorId, shape: {kind: 'rect', ring: markInput.ring}, note: text, guess: markGuess ? {kind: markGuess, label: ''} : null}],
+        actor: actor.trim(), basis: (markBasis || '').trim() || text
       });
       setMessage(r.summary);
       setMarkInput(null); setMarkNote(''); setMarkBasis(''); setMarkGuess('');
@@ -739,7 +773,7 @@ export function CanvasPanel({projectPath, project}) {
     setBusy(true); setError('');
     try {
       const assignments = Object.fromEntries(ids.map(id => [id, kind]));
-      const r = await runCapability({project: projectPath, capability: 'annotation.assign', params: {dataset, assignments, basis, actor: actor.trim() || 'studio'}});
+      const r = await runAction(projectPath, 'annotation.assign', {dataset, assignments, basis, actor: actor.trim() || 'studio'});
       setMessage(r.summary);
       await reloadComponents();
       await refreshQueue();
@@ -751,9 +785,8 @@ export function CanvasPanel({projectPath, project}) {
     setBusy(true); setError('');
     try {
       const targets = [];
-      const r = await runCapability({
-        project: projectPath, capability: 'annotation.mark',
-        params: {dataset, action: action === 'dismiss' ? 'dismiss' : 'resolve', marks: [{id: mark.id, action, targets, note: action === 'dismiss' ? basis : ''}], actor: actor.trim() || 'studio', basis}
+      const r = await runAction(projectPath, 'annotation.mark', {
+        dataset, action: action === 'dismiss' ? 'dismiss' : 'resolve', marks: [{id: mark.id, action, targets, note: action === 'dismiss' ? basis : ''}], actor: actor.trim() || 'studio', basis
       });
       setMessage(r.summary);
       await refreshQueue();
@@ -796,11 +829,63 @@ export function CanvasPanel({projectPath, project}) {
   const toolInfo = TOOLS.find(t => t.id === tool);
   const draftDirty = draft.length > 0;
 
+  const drawerElement = (
+        <div class="canvas-drawer" key="drawer">
+          <div class="drawer-tabs">
+            <button class={drawer === 'properties' ? 'active' : ''} onClick={() => setDrawer('properties')}>属性</button>
+            <button class={drawer === 'queue' ? 'active' : ''} onClick={() => setDrawer('queue')}>{hasDataset ? `未识别 ${queue?.counts?.total || 0}` : '未识别'}</button>
+            <button class={drawer === 'layers' ? 'active' : ''} onClick={() => setDrawer('layers')}>图层</button>
+          </div>
+          <div class="drawer-body">
+            {drawer === 'properties' && (
+              <Properties
+                selection={selection} draft={draft} marks={marks} model={model} selectedEntity={selectedEntity} components={components} busy={busy}
+                onUpdateDraft={updateDraftItem}
+                onDelete={deleteSelection}
+                onConvertToDraft={(entity) => {
+                  const draftWall = wallToDraft(entity);
+                  if (!draftWall) { setError('这面墙没有可用的中心线，无法编辑'); return; }
+                  commitDraft(prev => [...prev, {...draftWall, id: `d${++idRef.current}`}]);
+                  setSelection([]);
+                  setMessage('已转成草稿：改完保存会替换原构件。');
+                }}
+                onAssignEntity={assignEntities}
+                onMarkResolve={resolveMark}
+              />
+            )}
+            {drawer === 'queue' && !hasDataset && (
+              <p class="canvas-hint">还没有数据集。未识别清单要先运行 <code>space dataset build</code>；现在可以点图元，在「属性」里指派类别。</p>
+            )}
+            {drawer === 'queue' && hasDataset && (
+              <QueuePanel
+                queue={queue} loading={queueLoading} error={queueError} components={components} busy={busy}
+                onLocate={locate}
+                onAssign={assignEntities}
+                onSelectModel={(id) => { setSelection([{type: 'model', id}]); setDrawer('properties'); }}
+                onInvalidModel={(id) => { commitDraft(prev => [...prev, {id: `d${++idRef.current}`, kind: 'invalid', handle: id, reason: '置信度低 / 核对后无效'}]); setMessage('已加入草稿：判为无效'); }}
+                onResolveMark={(mark, opts) => resolveMark(mark, opts)}
+                onDismissMark={(mark, basis) => resolveMark(mark, {action: 'dismiss', basis})}
+              />
+            )}
+            {drawer === 'layers' && (
+              <Layers layers={layers} setLayer={(k, v) => setLayers(prev => ({...prev, [k]: v}))}
+                opacity={opacity} setOpacity={setOpacity} geometry={geometry} components={components} filters={filters} setFilters={setFilters}
+                hasUnderlay={!!underlay.meta} onAlignUnderlay={alignUnderlay}
+                hiddenKinds={hiddenKinds}
+                onToggleKind={(k) => setHiddenKinds(prev => (prev.includes(k) ? prev.filter(x => x !== k) : [...prev, k]))}
+                onShowAllKinds={() => setHiddenKinds([])}
+                onHideAllKinds={(kinds) => setHiddenKinds(kinds)}
+                onKindHover={setHighlightKind} />
+            )}
+          </div>
+        </div>
+  );
+
   return (
     <div class="panel canvas-panel" data-testid="canvas-panel">
       <div class="canvas-top" key="top">
         <label class="meta">数据集
-          <select value={dataset} onChange={e => setDataset(e.target.value)}>
+          <select value={dataset} onChange={e => { const next = e.target.value; setDataset(next); onDatasetChange?.(next); }}>
             {datasets.length ? datasets.map(id => <option key={id} value={id}>{id}</option>) : <option value="">（无）</option>}
           </select>
         </label>
@@ -850,7 +935,7 @@ export function CanvasPanel({projectPath, project}) {
         </div>
       )}
 
-      <div class="canvas-body" key="body">
+      <div class={drawerHost ? 'canvas-body drawer-external' : 'canvas-body'} key="body">
         <div class="tool-rail" key="rail">
           {!hasDataset && <p class="rail-hint meta">只读<br />浏览</p>}
           {hasDataset && TOOLS.map(t => (
@@ -935,55 +1020,7 @@ export function CanvasPanel({projectPath, project}) {
           )}
         </div>
 
-        <div class="canvas-drawer" key="drawer">
-          <div class="drawer-tabs">
-            <button class={drawer === 'properties' ? 'active' : ''} onClick={() => setDrawer('properties')}>属性</button>
-            <button class={drawer === 'queue' ? 'active' : ''} onClick={() => setDrawer('queue')}>{hasDataset ? `未识别 ${queue?.counts?.total || 0}` : '未识别'}</button>
-            <button class={drawer === 'layers' ? 'active' : ''} onClick={() => setDrawer('layers')}>图层</button>
-          </div>
-          <div class="drawer-body">
-            {drawer === 'properties' && (
-              <Properties
-                selection={selection} draft={draft} marks={marks} model={model} selectedEntity={selectedEntity} components={components} busy={busy}
-                onUpdateDraft={updateDraftItem}
-                onDelete={deleteSelection}
-                onConvertToDraft={(entity) => {
-                  const draftWall = wallToDraft(entity);
-                  if (!draftWall) { setError('这面墙没有可用的中心线，无法编辑'); return; }
-                  commitDraft(prev => [...prev, {...draftWall, id: `d${++idRef.current}`}]);
-                  setSelection([]);
-                  setMessage('已转成草稿：改完保存会替换原构件。');
-                }}
-                onAssignEntity={assignEntities}
-                onMarkResolve={resolveMark}
-              />
-            )}
-            {drawer === 'queue' && !hasDataset && (
-              <p class="canvas-hint">还没有数据集。未识别清单要先运行 <code>space dataset build</code>；现在可以点图元，在「属性」里指派类别。</p>
-            )}
-            {drawer === 'queue' && hasDataset && (
-              <QueuePanel
-                queue={queue} loading={queueLoading} error={queueError} components={components} busy={busy}
-                onLocate={locate}
-                onAssign={assignEntities}
-                onSelectModel={(id) => { setSelection([{type: 'model', id}]); setDrawer('properties'); }}
-                onInvalidModel={(id) => { commitDraft(prev => [...prev, {id: `d${++idRef.current}`, kind: 'invalid', handle: id, reason: '置信度低 / 核对后无效'}]); setMessage('已加入草稿：判为无效'); }}
-                onResolveMark={(mark, opts) => resolveMark(mark, opts)}
-                onDismissMark={(mark, basis) => resolveMark(mark, {action: 'dismiss', basis})}
-              />
-            )}
-            {drawer === 'layers' && (
-              <Layers layers={layers} setLayer={(k, v) => setLayers(prev => ({...prev, [k]: v}))}
-                opacity={opacity} setOpacity={setOpacity} geometry={geometry} components={components} filters={filters} setFilters={setFilters}
-                hasUnderlay={!!underlay.meta} onAlignUnderlay={alignUnderlay}
-                hiddenKinds={hiddenKinds}
-                onToggleKind={(k) => setHiddenKinds(prev => (prev.includes(k) ? prev.filter(x => x !== k) : [...prev, k]))}
-                onShowAllKinds={() => setHiddenKinds([])}
-                onHideAllKinds={(kinds) => setHiddenKinds(kinds)}
-                onKindHover={setHighlightKind} />
-            )}
-          </div>
-        </div>
+        {drawerHost ? createPortal(drawerElement, drawerHost) : drawerElement}
       </div>
 
       <div class="canvas-status" key="status" data-testid="canvas-status">

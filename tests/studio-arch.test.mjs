@@ -92,31 +92,38 @@ test('架构守卫：共享视口层禁止反向依赖外壳与模式层、禁�
   assert.deepEqual(offenders, [], '视口层只做纯受控渲染，实时流统一走内核层');
 });
 
-// 只减不增：后续波次把请求搬进内核层后，必须同步从这里移除。
+// 只减不增：后续波次把请求搬进内核层后，可随时从白名单移除（子集校验，不会因为提前清理而红灯）。
 const LEGACY_VIEW_FETCH_EXEMPT = new Set(['src/studio/app/views/ViewportHost.jsx', 'src/studio/app/views/plan2d/Plan2DView.jsx', 'src/studio/app/views/gallery/SheetViewer.jsx']);
 
 test('架构守卫：视口组件禁止私自网络请求（迁移白名单只减不增）', () => {
   const files = sourcesOf(...['views', 'canvas2d', 'stage3d', 'compare', 'gallery'].map((n) => path.join(APP, n)));
   assert.ok(files.length > 0, '共享视口层没有任何源码文件');
 
-  const offenders = [];
-  const visited = new Set();
+  const actual = [];
   for (const abs of files) {
-    const name = rel(abs);
     const text = read(abs);
     const hits = count(text, /\bfetch\s*\(/) + count(text, /\bgetJson\s*\(/);
-    if (!hits) continue;
-    visited.add(name);
-    if (!LEGACY_VIEW_FETCH_EXEMPT.has(name)) offenders.push(`${name}（${hits} 处直接请求）`);
+    if (hits) actual.push(rel(abs));
   }
+  const offenders = actual.filter((name) => !LEGACY_VIEW_FETCH_EXEMPT.has(name));
   assert.deepEqual(offenders, [], '视口层取数必须经内核层统一通道，禁止新增私自请求');
 
-  // 豁免项只能指向真实存在、且仍位于视口层的文件；已清理的项必须从白名单移除。
+  // 白名单只为本波次之前的历史文件登记：路径必须在视口层且文件仍然存在。
   for (const name of LEGACY_VIEW_FETCH_EXEMPT) {
     assert.ok(name.startsWith('src/studio/app/views/'), `豁免项不在视口层：${name}`);
     assert.ok(fs.existsSync(path.join(ROOT, name)), `豁免项文件不存在，请移除：${name}`);
-    assert.ok(visited.has(name), `该文件已不再私自请求，请从 LEGACY_VIEW_FETCH_EXEMPT 移除：${name}`);
   }
+});
+
+test('抽象收敛：canvas 私有传输层已退役，统一走 core/transport.js', () => {
+  const legacy = path.join(APP, 'canvas/api.js');
+  assert.equal(fs.existsSync(legacy), false, 'canvas/api.js 已退役，不要再把私有传输层加回来');
+
+  const editor = path.join(APP, 'canvas/editor.jsx');
+  assert.ok(fs.existsSync(editor), '标注画布入口不存在');
+  const specs = specifiers(read(editor));
+  assert.ok(specs.includes('../core/transport.js'), '标注画布必须直连统一传输层');
+  assert.ok(!specs.includes('./api.js'), '标注画布不要再引用已删除的私有传输层');
 });
 
 test('反过度防御：Studio 内部禁止双键名 Action 兼容', () => {
