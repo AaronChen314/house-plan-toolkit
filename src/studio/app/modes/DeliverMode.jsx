@@ -3,72 +3,12 @@
 // 右：本次交付包含的成果清单。门禁结论一律读服务端 /api/design 的 gate，界面不自算结论。
 import {h, Fragment} from 'preact';
 import {useState} from 'preact/hooks';
-import {statusLabel, versionLabel} from '../core/copy.js';
-
-// 交付看板只讲大白话：服务端 blocker 文本里的方案 id、版本号与状态枚举一律不外露。
-const STATUS_PLAIN = {
-  draft: '推敲中',
-  confirmed: '已定稿',
-  stale: '底图有变·待核对',
-  superseded: '历史旧稿',
-  unknown: '待核实'
-};
-
-const DOC_KIND_PLAIN = {
-  'wall-demolition': '拆改施工图',
-  colorplan: '彩色平面图',
-  mep: '水电点位图',
-  furniture: '定制家具图'
-};
-
-// 去掉「scheme-a#002」「（当前状态：draft）」「confirmed」这类内部写法。
-function scrubInternal(text) {
-  return String(text || '')
-    .replace(/[A-Za-z][\w.-]*#\d+\s*/g, '')
-    .replace(/[（(]\s*当前状态\s*[:：][^）)]*[）)]/g, '')
-    .replace(/当前状态\s*[:：]?\s*[A-Za-z_-]+/g, '')
-    .replace(/\b(draft|confirmed|stale|superseded|unknown)\b/gi, match => STATUS_PLAIN[match.toLowerCase()] || '')
-    .replace(/\bscheme-[A-Za-z0-9_-]+\b/gi, '')
-    .replace(/\s{2,}/g, ' ')
-    .trim();
-}
-
-function stripHandles(text) {
-  return String(text || '').replace(/\b(?:D-W|D-F|D-D|H|D|W|R|F|C)\d{1,3}\b/g, '相关构件').trim();
-}
-
-// 按服务端给出的几类阻断原因翻成设计师能直接读懂的一句话。
-function plainBlocker(blocker) {
-  const text = String(blocker?.message || '');
-  if (!text) return '本稿还有未满足的交付前条件';
-  if (/尚未定版|未定版/.test(text)) return '本稿还没设为定稿；定稿后才能打包对外交付';
-  if (/不允许转为|状态.*不允许/.test(text)) return '本稿当前状态不能直接定稿，先处理检查项';
-  const stale = /交付图\s*([\w-]+)\s*已过期/.exec(text);
-  if (stale) return `${DOC_KIND_PLAIN[stale[1]] || '配套图纸'}还没更新到本稿，重新生成一次即可`;
-  if (/承重属性尚未核实/.test(text)) return '有墙体的承重性质还没核实，先到原始房况里逐项确认';
-  if (/承重墙|外墙/.test(text)) return '承重墙与建筑外墙不能拆改，回方案里恢复保留';
-  if (/净宽|通行|门洞/.test(text)) return '有门洞或过道净尺寸不足，回方案里调整';
-  if (/未找到|不存在|已被上游|已变化|移除/.test(text)) return '有构件在最新底图里已经变化，需要在最新底图上重新指派';
-  const cleaned = stripHandles(scrubInternal(text));
-  // 兜底：中文说明直接用；剩下大片英文（多半是没预料到的服务端措辞）宁可给通用一句。
-  const latinWords = (cleaned.match(/[A-Za-z]{2,}/g) || []).length;
-  if (!cleaned || latinWords >= 2) return '本稿还有未满足的交付前条件，可在「检查」里看具体位置';
-  return cleaned;
-}
+import {blockerLabel, describeDatasetLabel, statusLabel, versionLabel} from '../core/copy.js';
 
 function findOutput(outputs, category, pattern) {
   return (Array.isArray(outputs) ? outputs : []).find(item => (
     item?.category === category && (!pattern || pattern.test(String(item?.kind ?? '')))
   )) || null;
-}
-
-function datasetName(datasets, datasetId) {
-  const list = Array.isArray(datasets) ? datasets : [];
-  const index = list.findIndex(item => item?.id === datasetId);
-  if (index < 0) return '原始房况底图';
-  if (index === 0) return '初版竣工图';
-  if (list[index]?.sourcesCount) return '现场复测底图';
-  return `第 ${index + 1} 版房况底图`;
 }
 
 function outputStatus(output) {
@@ -94,7 +34,6 @@ export function DeliverMode({
 
   const confirmed = (version?.status || view.status) === 'confirmed';
   const checksOk = checks?.passed === true;
-  const errorIssues = (checks?.issues || []).filter(item => item?.severity === 'error');
   const docOutput = findOutput(outputs, 'doc');
   const colorplanOutput = findOutput(outputs, 'render', /colorplan/i);
   const bundleOutput = findOutput(outputs, 'bundle');
@@ -109,7 +48,7 @@ export function DeliverMode({
   const runDeliver = async (capability, label) => {
     if (!scheme || !Number.isInteger(seq)) return;
     setExporting(label);
-    await actions.perform(capability, {scheme, seq, name: '交付'}, {label});
+    await actions.perform(capability, {scheme, seq}, {label});
     setExporting('');
     await actions.refresh();
   };
@@ -130,7 +69,7 @@ export function DeliverMode({
       title: '无拆改安全与通行尺寸问题',
       desc: checksOk
         ? '承重墙保护、改造说明与门洞通行检查均已通过'
-        : (errorIssues[0]?.message ? scrubInternal(errorIssues[0].message) : '还有未通过的检查项，需要先回到方案里处理'),
+        : '还有未通过的检查项，需要先回到方案里处理',
       action: checksOk ? null : {label: '回方案修改', run: () => actions.setMode('design')}
     },
     {
@@ -223,7 +162,7 @@ export function DeliverMode({
 
             {gate && Array.isArray(gate.blockers) && gate.blockers.length > 0 && (
               <div class="gate-blockers" data-testid="gate-blockers">
-                {[...new Set(gate.blockers.map(plainBlocker))].slice(0, 4).map((line, index) => (
+                {[...new Set(gate.blockers.map(blockerLabel))].slice(0, 4).map((line, index) => (
                   <div key={`${index}-${line}`} class="gate-blocker">· {line}</div>
                 ))}
               </div>
@@ -238,7 +177,7 @@ export function DeliverMode({
               </thead>
               <tbody>
                 <tr>
-                  <td>原始房况底图（{datasetName(allDatasets, view.datasetId)}）</td>
+                  <td>原始房况底图（{describeDatasetLabel(allDatasets, view.datasetId)}）</td>
                   <td>基准底图</td>
                   <td><span class="tag confirmed">已核实</span></td>
                 </tr>

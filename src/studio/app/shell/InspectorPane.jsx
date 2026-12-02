@@ -7,6 +7,7 @@ import {ringArea} from '../../../domain/geometry.mjs';
 import {
   actorLabel,
   datasetStatusLabel,
+  describeDatasetLabel,
   errorGuidance,
   kindLabel,
   riskLabel,
@@ -99,16 +100,6 @@ function copyText(text) {
     return Promise.resolve(false);
   }
   return Promise.resolve(false);
-}
-
-function datasetName(datasets, datasetId) {
-  const list = Array.isArray(datasets) ? datasets : [];
-  if (!datasetId) return '原始房况底图';
-  const index = list.findIndex(item => item?.id === datasetId);
-  if (index < 0) return '原始房况底图';
-  if (index === 0) return '初版竣工图';
-  if (list[index]?.sourcesCount) return '现场复测底图';
-  return `第 ${index + 1} 版房况底图`;
 }
 
 export function InspectorPane({state, project, projectPath = '', view, model, merge, issues, actions, busy = ''}) {
@@ -277,7 +268,7 @@ export function InspectorPane({state, project, projectPath = '', view, model, me
               {datasets.map(item => (
                 <div key={item.id} class="row-line">
                   <div class="row-main">
-                    <strong>{datasetName(datasets, item.id)}</strong>
+                    <strong>{describeDatasetLabel(datasets, item.id)}</strong>
                     <span class="row-sub">
                       {item.pendingConfirmations ? `${item.pendingConfirmations} 项待确认` : '尺寸与结构已核对'}
                       {item.unrecognizedCount ? ` · ${item.unrecognizedCount} 处未识别` : ''}
@@ -324,7 +315,7 @@ export function InspectorPane({state, project, projectPath = '', view, model, me
                 </div>
                 <div class="metric-cell">
                   <div class="lbl">底图依据</div>
-                  <div class="val text">{datasetName(datasets, view.datasetId)}</div>
+                  <div class="val text">{describeDatasetLabel(datasets, view.datasetId)}</div>
                 </div>
                 <div class="metric-cell">
                   <div class="lbl">改动范围</div>

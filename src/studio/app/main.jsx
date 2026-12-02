@@ -15,7 +15,6 @@ import {AppShell} from './shell/AppShell.jsx';
 import {ViewportHost} from './views/ViewportHost.jsx';
 
 function initialProject() {
-  if (typeof window === 'undefined') return '';
   const injected = window.__STUDIO_PROJECT__;
   if (typeof injected === 'string' && injected.trim()) return injected;
   try {
@@ -27,7 +26,7 @@ function initialProject() {
 }
 
 function freshStore() {
-  const hash = typeof window !== 'undefined' ? window.location.hash || '' : '';
+  const hash = window.location.hash || '';
   return createStudioStore(createInitialState(hash));
 }
 
