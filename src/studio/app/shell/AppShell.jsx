@@ -15,6 +15,7 @@ import {formatHash, parseHash, defaultRoute} from '../core/route.js';
 import {isDraftDirty} from '../core/draft.js';
 import {resolveCommand} from '../core/commands.js';
 import {
+  createInitialState,
   selectActiveScheme,
   selectActiveVersion,
   selectNewerSurveyDataset,
@@ -26,6 +27,7 @@ import {LineageRail} from './LineageRail.jsx';
 import {InspectorPane} from './InspectorPane.jsx';
 import {CliDock} from './CliDock.jsx';
 import {RebaseModal} from './RebaseModal.jsx';
+import {describeDatasetLabel} from '../core/copy.js';
 import {BaselineMode} from '../modes/BaselineMode.jsx';
 import {DesignMode} from '../modes/DesignMode.jsx';
 import {DeliverMode} from '../modes/DeliverMode.jsx';
@@ -61,7 +63,7 @@ function useStudioState(store, providedState, providedDispatch) {
     return store.subscribe(next => setSnapshot(next));
   }, [store]);
 
-  const state = providedState ?? snapshot ?? defaultState();
+  const state = providedState ?? snapshot ?? createInitialState();
   // dispatch 必须是稳定引用：外壳里的加载类 effect 把它列进依赖，
   // 每次渲染都换新函数会让「取数 → 派发 → 重渲染 → 再取数」变成死循环。
   const dispatch = useMemo(
@@ -71,36 +73,6 @@ function useStudioState(store, providedState, providedDispatch) {
   );
 
   return {state, dispatch};
-}
-
-function defaultState() {
-  return {
-    route: defaultRoute(),
-    remote: {project: null, designs: null, design: null, model: null, baseModel: null, diff: null, error: null},
-    draft: null,
-    runtime: {
-      connected: false,
-      followCli: true,
-      lock: {locked: false},
-      activeJob: null,
-      jobs: [],
-      events: [],
-      previews: [],
-      pulseHandles: [],
-      upstreamNotice: null
-    },
-    ui: {
-      selection: null,
-      tool: 'select',
-      inspectorTab: 'overview',
-      leftCollapsed: false,
-      rightCollapsed: false,
-      dockExpanded: false,
-      cursorMm: null,
-      layers: {grid: true, clearance: false, cameras: true, cadRaw: false, underlay: false},
-      stage3dOptions: {cutLow: true, exploded: false, ghostDemolish: true, activeCam: null}
-    }
-  };
 }
 
 export function AppShell({
@@ -375,19 +347,10 @@ export function AppShell({
 
   const perform = useCallback(async (capability, params, {label = '', done = '', silent = false} = {}) => {
     if (!projectPath) return null;
-    // 交付包 / 单网页快照的目录名只接受 ASCII kebab-case；界面上的中文名由能力按「方案-稿次」兜底，
-    // 这样按钮文案保持大白话，落盘目录仍然可移植。
-    let safeParams = params;
-    if ((capability === 'bundle.export' || capability === 'deliver.snapshot') && params && params.name !== undefined) {
-      if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(String(params.name))) {
-        safeParams = {...params};
-        delete safeParams.name;
-      }
-    }
     setBusy(label || capability);
     setError('');
     try {
-      const result = await runAction(projectPath, capability, safeParams);
+      const result = await runAction(projectPath, capability, params);
       if (!silent) notify(done || result?.summary || '已完成');
       return result;
     } catch (e) {
@@ -437,24 +400,12 @@ export function AppShell({
 
   const model = useMemo(() => {
     const baseModel = state.remote?.baseModel || null;
-    if (baseModel) {
-      try {
-        return selectWorkingModel(state) || baseModel;
-      } catch {
-        return baseModel;
-      }
-    }
+    if (baseModel) return selectWorkingModel(state) || baseModel;
     return state.remote?.model?.model || state.remote?.model || null;
   }, [state]);
 
   const merge = useMemo(() => {
-    if (state.draft) {
-      try {
-        return selectWorkingMerge(state);
-      } catch {
-        return null;
-      }
-    }
+    if (state.draft) return selectWorkingMerge(state);
     return state.remote?.design?.merge ?? null;
   }, [state]);
 
@@ -800,16 +751,7 @@ export function AppShell({
   );
 }
 
-// 底图的大白话名称：只用序号与核实状态说话，不露出底层 id。
-export function describeDatasetLabel(datasets, datasetId) {
-  const list = Array.isArray(datasets) ? datasets : [];
-  if (!datasetId) return '原始房况底图';
-  const index = list.findIndex(item => item?.id === datasetId);
-  if (index < 0) return '原始房况底图';
-  if (index === 0) return '初版竣工图';
-  const target = list[index];
-  if (target?.sourcesCount && index > 0) return '现场复测底图';
-  return `第 ${index + 1} 版房况底图`;
-}
+// 底图大白话名称统一由 core/copy.js 提供，这里保持兼容导出。
+export {describeDatasetLabel};
 
 export default AppShell;

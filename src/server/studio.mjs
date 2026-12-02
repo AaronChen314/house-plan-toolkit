@@ -89,7 +89,7 @@ export async function startStudio({project, port = 0, host = '127.0.0.1'} = {}) 
       }
 
       if (req.method === 'GET' && p === '/api/project') {
-        const file = url.searchParams.get('path');
+        const file = url.searchParams.get('project') || url.searchParams.get('path');
         if (!file) return send(res, 400, JSON.stringify({error: '缺少 path'}));
         return send(res, 200, JSON.stringify(projectOverview(file)));
       }
@@ -184,7 +184,7 @@ export async function startStudio({project, port = 0, host = '127.0.0.1'} = {}) 
           const result = await runCapability({project: body.project, capability: body.capability, params: body.params || {}});
           return send(res, 200, JSON.stringify({ok: true, ...result}));
         } catch (e) {
-          return send(res, 200, JSON.stringify({ok: false, error: e.message, logs: e.logs || []}));
+          return send(res, 200, JSON.stringify({ok: false, code: e.code || 'E_EXEC_PROCESS', error: e.message, message: e.message, ...(e.details ? {details: e.details} : {}), logs: e.logs || []}));
         }
       }
 

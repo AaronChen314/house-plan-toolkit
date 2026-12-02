@@ -484,7 +484,14 @@ function handleDesign(store, url) {
   if (!checks.passed) {
     const errors = checks.issues.filter(i => i.severity === 'error');
     for (const err of errors) {
-      confirmBlockers.push({gate: 'confirm', code: err.code || 'E_DATA_RULE', object: err.object || null, message: err.message});
+      confirmBlockers.push({
+        gate: 'confirm',
+        code: err.code || 'E_DATA_RULE',
+        reason: err.code === 'design-rejected' ? 'design-rejected' : 'check-error',
+        ...(err.rule ? {rule: err.rule} : {}),
+        object: err.object || null,
+        message: err.message
+      });
     }
   }
 
@@ -512,6 +519,7 @@ function handleDesign(store, url) {
       confirmBlockers.push({
         gate: 'confirm',
         code: 'E_DATA_CONFIRM_REQUIRED',
+        reason: 'unconfirmed-structure',
         object: handle,
         message: `墙体 ${handle} 承重属性尚未核实确认（当前为 unknown）`
       });
@@ -522,6 +530,7 @@ function handleDesign(store, url) {
     confirmBlockers.push({
       gate: 'confirm',
       code: 'E_DATA_RULE',
+      reason: 'invalid-transition',
       object: `${scheme}#${seq}`,
       message: `当前状态 ${version.status} 不允许转为 confirmed`
     });
@@ -539,6 +548,7 @@ function handleDesign(store, url) {
     deliverBlockers.push({
       gate: 'deliver',
       code: 'E_DATA_RULE',
+      reason: 'version-not-confirmed',
       object: `${scheme}#${seq}`,
       message: `设计版本 ${scheme}#${String(seq).padStart(3, '0')} 尚未定版（当前状态：${version.status}）`
     });
@@ -548,6 +558,8 @@ function handleDesign(store, url) {
       deliverBlockers.push({
         gate: 'deliver',
         code: 'E_DATA_RULE',
+        reason: 'doc-stale',
+        docKind: out.kind,
         object: out.file,
         message: `交付图 ${out.kind} 已过期：${out.staleReason || '需重新生成'}`
       });
