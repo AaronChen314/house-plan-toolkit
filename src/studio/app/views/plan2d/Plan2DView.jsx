@@ -4,6 +4,7 @@
 import {h, Fragment} from 'preact';
 import {useCallback, useEffect, useMemo, useRef, useState} from 'preact/hooks';
 import {fitBox, panBy, toModel, zoomAt} from '../../canvas/camera.js';
+import {underlayOverlapsBox} from '../../../../domain/underlay.mjs';
 import {fileUrl, getJson} from '../../core/transport.js';
 import {boxSelectPlan, cycleCandidate, hitTestPlan} from '../shared/pick.js';
 import {PlanRulers, RULER_LEFT_W, RULER_TOP_H} from '../shared/rulers.jsx';
@@ -245,7 +246,12 @@ export function Plan2DView({
           image.onerror = () => reject(new Error('底图读取失败'));
           image.src = fileUrl(projectPath, 'output/cad/underlay.png');
         });
-        if (!dead) setUnderlay({meta: spec, image});
+        if (!dead) {
+          setUnderlay({meta: spec, image});
+          if (contentBox && !underlayOverlapsBox(spec, {width: image.naturalWidth || image.width, height: image.naturalHeight || image.height}, contentBox)) {
+            setNote({tone: 'warn', text: '底图坐标偏离当前图纸范围，建议重新栅格化或两点校准'});
+          }
+        }
       } catch {
         if (!dead) setUnderlay(null);
       }

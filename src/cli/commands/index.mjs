@@ -13,24 +13,50 @@ function parseBox(value) {
   return parts;
 }
 
-// 默认来源：优先用项目内已解析的 cad-source 产物（不重新解析），否则取第一份 DXF。
+// 默认来源：优先用项目内已解析的 cad-source 产物（含旧路径与数据集声明），否则取 DXF（含 DWG 转换产物）。
 function defaultSource(store) {
-  if (store.exists('output/cad/source.json')) return 'output/cad/source.json';
-  const drawings = path.join(store.dir, 'source', 'drawings');
-  const found = [];
-  const walk = (dir) => {
-    let entries;
-    try { entries = fs.readdirSync(dir, {withFileTypes: true}); } catch { return; }
-    for (const e of entries) {
-      const abs = path.join(dir, e.name);
-      if (e.isDirectory()) walk(abs);
-      else if (/\.dxf$/i.test(e.name)) found.push(store.rel(abs));
-    }
+  for (const rel of ['output/cad/source.json', 'output/cad/source/source.json']) {
+    if (store.exists(rel)) return rel;
+  }
+  const walkMatch = (baseDir, pattern) => {
+    const out = [];
+    const walk = (dir) => {
+      let entries;
+      try { entries = fs.readdirSync(dir, {withFileTypes: true}); } catch { return; }
+      for (const e of entries) {
+        const abs = path.join(dir, e.name);
+        if (e.isDirectory()) walk(abs);
+        else if (pattern.test(e.name)) out.push(store.rel(abs));
+      }
+    };
+    walk(baseDir);
+    out.sort();
+    return out;
   };
-  walk(drawings);
-  found.sort();
-  if (!found.length) throw new Error('找不到图纸：把 DXF 放进 source/drawings/，或用 --source 指定');
-  return found[0];
+  const cadDir = path.join(store.dir, 'output', 'cad');
+  const cadSources = walkMatch(cadDir, /^source\.json$/i);
+  if (cadSources.length) return cadSources[0];
+
+  // 从已有数据集的 sources[].file 寻源（DWG 转换后写入的索引路径可能自定义）
+  const dsDir = path.join(store.dir, 'data', 'datasets');
+  for (const dsRel of walkMatch(dsDir, /^dataset\.json$/i)) {
+    try {
+      const ds = store.readJson(dsRel);
+      for (const src of ds?.sources || []) {
+        if (typeof src?.file === 'string' && src.file.trim() && store.exists(src.file)) {
+          return src.file;
+        }
+      }
+    } catch {}
+  }
+
+  const drawingDxfs = walkMatch(path.join(store.dir, 'source', 'drawings'), /\.dxf$/i);
+  if (drawingDxfs.length) return drawingDxfs[0];
+
+  const convertedDxfs = walkMatch(cadDir, /\.dxf$/i);
+  if (convertedDxfs.length) return convertedDxfs[0];
+
+  throw new Error('找不到图纸：把 DXF 放进 source/drawings/，或用 --source 指定');
 }
 
 export const commands = [

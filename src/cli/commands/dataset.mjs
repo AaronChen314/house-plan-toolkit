@@ -14,10 +14,17 @@ export const commands = [
       const json = args.flag('--json');
 
       if (action === 'build') {
+        const components = args.take('--components');
         const r = await runCapability({
           project,
           capability: 'dataset.build',
-          params: {source: args.take('--source'), id: args.take('--id'), confirm: args.flag('--confirm'), model: args.take('--model')},
+          params: {
+            source: args.take('--source'),
+            id: args.take('--id'),
+            confirm: args.flag('--confirm'),
+            model: args.take('--model'),
+            ...(components ? {components} : {})
+          },
           log: line => print(line)
         });
         if (json) { print(JSON.stringify(r, null, 2)); return; }

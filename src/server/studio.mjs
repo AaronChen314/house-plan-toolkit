@@ -69,6 +69,21 @@ export async function startStudio({project, port = 0, host = '127.0.0.1'} = {}) 
       if (req.method === 'GET' && p === '/app.js') return send(res, 200, appJs, MIME['.js']);
       if (req.method === 'GET' && p === '/styles.css') return send(res, 200, css, MIME['.css']);
 
+      // 内置 CC0 家具三维资产只读静态接口（供 Stage3DView 按单件 assetId 异步加载与缓存）。
+      if (req.method === 'GET' && p.startsWith('/api/assets/furniture/')) {
+        const fileName = decodeURIComponent(p.slice('/api/assets/furniture/'.length));
+        if (!/^[a-z0-9._-]+\.(glb|json)$/i.test(fileName)) {
+          return send(res, 400, JSON.stringify({error: '非法的家具资产文件名'}));
+        }
+        const abs = path.join(ROOT, 'src', 'furniture', 'assets', fileName);
+        if (!fs.existsSync(abs) || !fs.statSync(abs).isFile()) {
+          return send(res, 404, JSON.stringify({error: '家具资产不存在'}));
+        }
+        const type = MIME[path.extname(abs).toLowerCase()] || 'application/octet-stream';
+        res.writeHead(200, {'content-type': type, 'cache-control': 'public, max-age=3600'});
+        return fs.createReadStream(abs).pipe(res);
+      }
+
       if (req.method === 'GET' && p === '/api/capabilities') {
         return send(res, 200, JSON.stringify({stages: STAGES, capabilities: listCapabilities(), planned: listPlanned(), plugins: pluginSummary()}));
       }

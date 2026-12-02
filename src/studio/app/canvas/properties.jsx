@@ -1,7 +1,7 @@
 // 属性面板：选中对象的尺寸、来源与可执行动作。
 // 只有草稿能改数值；已提交的构件通过"转为草稿编辑"改（保存时按 replaceHandle 替换）。
 import {h, Fragment} from 'preact';
-import {useState} from 'preact/hooks';
+import {useEffect, useState} from 'preact/hooks';
 import {kindColor, kindLabel, kindOrder} from '../../../contracts/components.mjs';
 import {wallCenterline} from '../../../domain/snapping.mjs';
 
@@ -11,6 +11,9 @@ export function Properties({selection, draft, marks, model, selectedEntity, comp
   const sel = (selection || [])[0];
   const [kind, setKind] = useState('');
   const [basis, setBasis] = useState('');
+  // 换选中对象时必须清掉上一条的类别与依据，否则会把上一件的输入串到下一件上。
+  const selKey = sel ? (sel.type === 'entity' ? `entity:${selectedEntity?.id || sel.id}` : `${sel.type}:${sel.id}`) : '';
+  useEffect(() => { setKind(''); setBasis(''); }, [selKey]);
 
   if (!sel) {
     return (
@@ -41,14 +44,20 @@ export function Properties({selection, draft, marks, model, selectedEntity, comp
           {item.kind === 'door' && <>
             <span>门洞宽</span><b>{fmt(Math.hypot(item.to[0] - item.from[0], item.to[1] - item.from[1]))} mm</b>
             <span>门高</span><input type="number" min="600" max="4000" value={item.heightMm} onInput={e => patch({heightMm: Number(e.target.value)})} />
-            <span>开向</span>
-            <select value={item.openDirection} onChange={e => patch({openDirection: e.target.value})}>
-              <option value="in">内开</option><option value="out">外开</option>
+            <span>门型</span>
+            <select value={item.doorType || 'swing'} onChange={e => patch({doorType: e.target.value})}>
+              <option value="swing">平开门</option><option value="sliding">推拉门</option><option value="double">双扇门</option>
             </select>
-            <span>铰链</span>
-            <select value={item.hinge} onChange={e => patch({hinge: e.target.value})}>
-              <option value="left">起点侧</option><option value="right">终点侧</option>
-            </select>
+            {(item.doorType || 'swing') !== 'sliding' && <>
+              <span>开向</span>
+              <select value={item.openDirection} onChange={e => patch({openDirection: e.target.value})}>
+                <option value="in">内开</option><option value="out">外开</option>
+              </select>
+              <span>铰链</span>
+              <select value={item.hinge} onChange={e => patch({hinge: e.target.value})}>
+                <option value="left">起点侧</option><option value="right">终点侧</option>
+              </select>
+            </>}
           </>}
           {item.kind === 'window' && <>
             <span>窗宽</span><b>{fmt(Math.hypot(item.to[0] - item.from[0], item.to[1] - item.from[1]))} mm</b>
@@ -71,7 +80,10 @@ export function Properties({selection, draft, marks, model, selectedEntity, comp
         <h4>{labelOfKind(entity.kind)} <code>{sel.id}</code></h4>
         <div class="prop-grid">
           {center && <><span>长度</span><b>{fmt(Math.hypot(center.to[0] - center.from[0], center.to[1] - center.from[1]))} mm</b></>}
-          {entity.kind === 'door' && <><span>门洞宽</span><b>{fmt(Math.hypot(entity.closedEnd[0] - entity.hinge[0], entity.closedEnd[1] - entity.hinge[1]))} mm</b></>}
+          {entity.kind === 'door' && <>
+            <span>门洞宽</span><b>{fmt(Math.hypot(entity.closedEnd[0] - entity.hinge[0], entity.closedEnd[1] - entity.hinge[1]))} mm</b>
+            <span>门型</span><b>{{swing: '平开门', sliding: '推拉门', double: '双扇门'}[entity.doorType || 'swing']}</b>
+          </>}
           <span>来源</span><b>{entity.provenance || '未标记'}</b>
           {Number.isFinite(entity.confidence) && <><span>置信度</span><b>{entity.confidence}</b></>}
           {entity.basis && <><span>依据</span><b>{entity.basis}</b></>}
@@ -109,6 +121,8 @@ export function Properties({selection, draft, marks, model, selectedEntity, comp
     const kinds = kindOrder(components || {});
     const entityIds = (selection || []).filter(s => s.type === 'entity').map(s => s.id);
     const many = entityIds.length > 1;
+    // 下拉里显示的默认值是“已指派类别”，按钮也按同一个值判断，避免“看着有值却点不了”。
+    const effectiveKind = kind || assignment?.kind || '';
     return (
       <div class="canvas-props" data-testid="entity-props">
         <h4>图元 <code>{selectedEntity.id || selectedEntity.handle}</code>{many ? ` 等 ${entityIds.length} 个` : ''}</h4>
@@ -116,7 +130,7 @@ export function Properties({selection, draft, marks, model, selectedEntity, comp
         <p class="meta">当前：<b>{assignment ? kindLabel(components, assignment.kind) : '未标注'}</b>{assignment?.basis ? `（依据 ${assignment.basis}）` : ''}</p>
         {kinds.length === 0 && <p class="meta warn-text">项目还没有构件类别：先建立 data/cad/components.json 的 kinds。</p>}
         <label class="prop-field">指派为
-          <select value={kind || assignment?.kind || ''} onChange={e => setKind(e.target.value)}>
+          <select value={effectiveKind} onChange={e => setKind(e.target.value)}>
             <option value="">选择类别…</option>
             {kinds.map(k => <option key={k} value={k}>{kindLabel(components, k)}</option>)}
           </select>
@@ -125,9 +139,14 @@ export function Properties({selection, draft, marks, model, selectedEntity, comp
           <input value={basis} onInput={e => setBasis(e.target.value)} placeholder="CAD handle / 图纸位置" />
         </label>
         <div class="prop-actions">
-          <button disabled={busy || !kind || !basis} onClick={() => onAssignEntity(entityIds, kind, basis)}>指派{many ? ` ${entityIds.length} 个` : ''}</button>
-          <button disabled={busy || !basis || kinds.length === 0} onClick={() => onAssignEntity(entityIds, 'ignored', basis)}>忽略</button>
+          <button disabled={busy || !effectiveKind || !basis} title={!effectiveKind ? '先选一个类别' : !basis ? '先写依据' : ''}
+            onClick={() => onAssignEntity(entityIds, effectiveKind, basis)}>指派{many ? ` ${entityIds.length} 个` : ''}</button>
+          <button disabled={busy || !basis || kinds.length === 0} title={kinds.length === 0 ? '项目还没有构件类别' : !basis ? '先写依据' : ''}
+            onClick={() => onAssignEntity(entityIds, 'ignored', basis)}>忽略</button>
         </div>
+        {(!effectiveKind || !basis) && (
+          <p class="meta">{!effectiveKind ? '选一个类别' : '写依据'}后才能指派；忽略只用于“确认不是构件”，同样要写依据。</p>
+        )}
         <span class="kind-dot" style={`background:${kindColor(components, assignment?.kind || kind, '#c2cbc6')}`} />
       </div>
     );

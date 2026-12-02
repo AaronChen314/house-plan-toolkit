@@ -15,6 +15,7 @@ import {countBySource, queueItems} from '../domain/markup.mjs';
 import {componentsDoc, kindLabel, summarize as summarizeComponents, validateComponents} from '../contracts/components.mjs';
 import {impactOf} from '../domain/graph.mjs';
 import {prepareModel, validateModel} from '../domain/model.mjs';
+import {promoteComponentsToModel} from '../domain/components-promote.mjs';
 
 // 源图只有平面信息；竖向值一律按预览依据记录，等人确认。
 const PREVIEW_VERTICALS = [
@@ -390,7 +391,8 @@ export const capabilities = [
       {key: 'source', label: 'cad-source 索引文件', type: 'output', required: true},
       {key: 'id', label: '数据集 id', type: 'text', required: true},
       {key: 'confirm', label: '确认写入权威数据', type: 'boolean', default: false},
-      {key: 'model', label: '模型草稿（识别结果，可选）', type: 'text'}
+      {key: 'model', label: '模型草稿（识别结果，可选）', type: 'text'},
+      {key: 'components', label: '构件标注文件（cad-components/v1，可选，填路径或 true 默认 data/cad/components.json）', type: 'text'}
     ],
     inputs: {source: 'cad-source/v1'},
     outputs: {dataset: 'space-dataset/v1', model: 'space-model/v1'},
@@ -398,7 +400,7 @@ export const capabilities = [
     requires: [],
     idempotent: true,
     errors: ['E_DATA_CONFIRM_REQUIRED', 'E_DATA_INVALID', 'E_DATA_REFERENCE', 'E_DATA_SCHEMA', 'E_EXEC_PARAM', 'E_STORE_CONFLICT', 'E_STORE_IO', 'E_STORE_PATH'],
-    async run(ctx, {source, id, confirm = false, model: modelDraftRel} = {}) {
+    async run(ctx, {source, id, confirm = false, model: modelDraftRel, components: componentsArg} = {}) {
       if (confirm !== true) {
         throw fail('E_DATA_CONFIRM_REQUIRED', '建立数据集会写 data/ 权威数据，需要 confirm: true', {id, source});
       }
@@ -418,14 +420,32 @@ export const capabilities = [
 
       const projectId = ctx.project?.id || id;
       const name = `${ctx.project?.name || id} · ${id} 草稿`;
-      // 有结构化草稿（AI 产出或人工编写）就用它，否则生成只含 trace 的空墙草稿。
+      // 优先显式模型草稿；其次 components.json 通用提升（无损保留 CAD 矢量）；否则生成只含 trace 的空墙草稿。
       let model;
+      let promotedStats = null;
       if (modelDraftRel) {
         const rel = ctx.store.rel(ctx.store.resolve(modelDraftRel));
         if (!ctx.store.exists(rel)) throw fail('E_DATA_REFERENCE', `模型草稿不存在：${modelDraftRel}`, {file: rel});
         const draft = ctx.store.readJson(rel);
         if (draft?.schema !== 'space-model/v1') throw fail('E_DATA_SCHEMA', `${rel} 不是 space-model/v1`);
         model = prepareModel({...draft, projectId: draft.projectId || projectId, name});
+      } else if (componentsArg) {
+        const compPath = componentsArg === true || componentsArg === 'auto'
+          ? 'data/cad/components.json'
+          : String(componentsArg);
+        const compRel = ctx.store.rel(ctx.store.resolve(compPath));
+        if (!ctx.store.exists(compRel)) throw fail('E_DATA_REFERENCE', `构件标注文件不存在：${compPath}`, {file: compRel});
+        const compDoc = ctx.store.readJson(compRel);
+        const compProblems = validateComponents(compDoc);
+        if (compProblems.length) throw fail('E_DATA_SCHEMA', `构件标注不合法：${compProblems[0]}`, {problems: compProblems.slice(0, 10)});
+        const promoted = promoteComponentsToModel({
+          source: sourceData,
+          components: compDoc,
+          projectId,
+          name
+        });
+        model = promoted.model;
+        promotedStats = promoted.stats;
       } else {
         model = draftModel({projectId, name, id, source: sourceData});
       }
@@ -473,7 +493,7 @@ export const capabilities = [
       if (dataset.confirmations.length) notices.push(`保留 ${dataset.confirmations.length} 条确认记录`);
 
       return {
-        summary: `${id}：${model.floors[0].trace.length} 条 trace，${dataset.assumptions.length} 条预览假设${notices.length ? '；' + notices.join('；') : ''}`,
+        summary: `${id}：${promotedStats ? `墙 ${promotedStats.walls} · 柱 ${promotedStats.columns} · 门 ${promotedStats.doors} · 窗 ${promotedStats.windows} · 构件 ${promotedStats.generic}，` : ''}${model.floors[0].trace.length} 条 trace，${dataset.assumptions.length} 条预览假设${notices.length ? '；' + notices.join('；') : ''}`,
         outputs: [
           {path: dsRel, kind: 'data'},
           {path: modelRel, kind: 'data'}
@@ -486,6 +506,7 @@ export const capabilities = [
           sourceSha256,
           traces: model.floors[0].trace.length,
           assumptions: dataset.assumptions.length,
+          ...(promotedStats ? {promoted: promotedStats} : {}),
           status: dataset.status,
           sourceChanged,
           confirmations: dataset.confirmations.length,

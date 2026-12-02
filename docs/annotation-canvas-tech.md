@@ -143,7 +143,7 @@ traceId('window', [P1, P2])        // TR-K-…
 |---|---|---|---|
 | wall | `walls[]` | `handle, polygon, thicknessMm, provenance, tracedAt, tracedBy` | 与现在相同 |
 | column | `columns[]` | `handle, polygon, provenance, tracedBy` | `columns` 只接受 `polygon` |
-| door | `doors[]` | `id, kind:'door', hinge, closedEnd, openEnd, heightMm, thicknessMm, provenance, sourceHandles:[wallHandle?]` | 门扇几何由 `hinge/closedEnd/openEnd` 决定，不新增 schema 字段 |
+| door | `doors[]` | `id, kind:'door', doorType, hinge, closedEnd, openEnd, heightMm, thicknessMm, provenance, sourceHandles:[wallHandle?]` | 平开门由 `hinge/closedEnd/openEnd` 决定；推拉门 `openEnd` 为 `null`，改记 `slideMm`（单扇滑移向量） |
 | window | `windowOpenings[]` | `id, kind:'window', footprint:{outer}, sillMm, headMm, provenance, sourceHandles` | `prepareModel` 会同步 `f.windows` |
 
 新增的通用审计字段（schema 允许附加属性，`validateModel` 不拒绝）：`provenance`、`confidence`、`basis`、`tracedAt`、`tracedBy`、`sourceHandles`、`assumed`（门窗默认值来源）。
@@ -270,7 +270,8 @@ export function markSummary(marks)                   // {open, resolved, dismiss
 
 ```js
 wallPolygon(from, to, t)                       // 已有
-doorFromWall({from, to, thicknessMm, hinge, openDirection}) // → {hinge, closedEnd, openEnd}
+doorFromWall({from, to, thicknessMm, hinge, openDirection, doorType}) // → {hinge, closedEnd, openEnd, doorType, slideMm?, leafMm?}
+// doorType: swing（默认）| sliding（openEnd=null, slideMm）| double（leafMm = 半扇）
 windowFootprint({from, to, thicknessMm})       // → {outer:[4 点]}
 columnPolygon(ring)                            // → 规范化环（去重相邻重复点）
 segmentIntersection(a1,a2,b1,b2)               // geometry.mjs，供吸附

@@ -7,7 +7,6 @@ export const commands = [
     group: '项目',
     usage: 'space store verify|rebuild|events|stat --project <project.json>',
     summary: '存储登记与事件日志（--strict / --json / --limit）',
-    summary: '存储登记与事件日志',
     async run(args, {print}) {
       const action = args.shift() || 'stat';
       const project = args.take('--project');

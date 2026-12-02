@@ -2,7 +2,7 @@
 // 构件、草稿、标记、手柄、浮标都在 SVG 叠加层，见 overlay.jsx。
 import {toScreen} from './camera.js';
 import {pointToSegment} from '../../../domain/geometry.mjs';
-import {underlayPlacement} from '../../../domain/underlay.mjs';
+import {underlayAffine, underlayPlacement} from '../../../domain/underlay.mjs';
 
 const ENTITY_COLOR = '#6f7d77';
 const UNASSIGNED_COLOR = '#6f7d77';
@@ -57,17 +57,10 @@ export function drawScene(canvas, {view, dpr, underlay, entities, components, la
     const img = underlay.image;
     const placement = underlayPlacement(underlay.meta, {width: img.naturalWidth, height: img.naturalHeight});
     if (placement) {
-      const [c0, c1, , c3] = placement.corners;
-      const sx = rect.width / view.w;
-      const sy = rect.height / view.h;
-      const a = (c1[0] - c0[0]) / img.naturalWidth * sx;
-      const b = -(c1[1] - c0[1]) / img.naturalWidth * sy;
-      const c = (c3[0] - c0[0]) / img.naturalHeight * sx;
-      const d = -(c3[1] - c0[1]) / img.naturalHeight * sy;
-      const [ex, ey] = toScreen(c0, view, rect);
+      const m = underlayAffine(placement, {width: img.naturalWidth, height: img.naturalHeight, view, rect});
       ctx.save();
       ctx.globalAlpha = underlay.opacity ?? 0.35;
-      ctx.setTransform(dpr * a, dpr * b, dpr * c, dpr * d, dpr * ex, dpr * ey);
+      if (m) ctx.setTransform(dpr * m.a, dpr * m.b, dpr * m.c, dpr * m.d, dpr * m.e, dpr * m.f);
       ctx.drawImage(img, 0, 0);
       ctx.restore();
     }

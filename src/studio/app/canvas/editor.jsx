@@ -11,7 +11,7 @@ import {QueuePanel} from './queue.jsx';
 import {Layers} from './layers.jsx';
 import {TOOLS, isTypingTarget, toolForKey, toolHint} from './shortcuts.js';
 import {nearestWall, parseLengthMm, snapCandidates, pickSnap, constrainOrtho, applyLength, wallCenterline} from '../../../domain/snapping.mjs';
-import {underlayPlacement} from '../../../domain/underlay.mjs';
+import {underlayOverlapsBox, underlayPlacement} from '../../../domain/underlay.mjs';
 import {kindLabel} from '../../../contracts/components.mjs';
 
 const ACTOR_KEY = 'space.canvas.actor.v1';
@@ -345,6 +345,15 @@ export function CanvasPanel({projectPath, project}) {
     };
   }, [underlay, underlayShift]);
 
+  const underlayMismatch = useMemo(() => {
+    if (!layers.underlay || !placedUnderlay.meta || !placedUnderlay.image || !contentBox) return false;
+    return !underlayOverlapsBox(
+      placedUnderlay.meta,
+      {width: placedUnderlay.image.naturalWidth, height: placedUnderlay.image.naturalHeight},
+      contentBox
+    );
+  }, [layers.underlay, placedUnderlay, contentBox]);
+
   function alignUnderlay() {
     if (!underlay.meta || !underlay.image) { setError('还没有底图：先运行 cad.raster'); return; }
     if (!contentBox) { setError('还没有图元范围可对齐'); return; }
@@ -555,7 +564,7 @@ export function CanvasPanel({projectPath, project}) {
       to = [mid[0] + ux * half, mid[1] + uy * half];
     }
     const item = o.mode === 'door'
-      ? {kind: 'door', from, to, thicknessMm: o.thicknessMm || thickness, heightMm: 2100, hinge: 'left', openDirection: 'in', host: o.host.wall?.handle}
+      ? {kind: 'door', doorType: 'swing', from, to, thicknessMm: o.thicknessMm || thickness, heightMm: 2100, hinge: 'left', openDirection: 'in', host: o.host.wall?.handle}
       : {kind: 'window', from, to, thicknessMm: o.thicknessMm, sillMm: 900, headMm: 2100, host: o.host.wall?.handle};
     item.id = `d${++idRef.current}`;
     pushItem(item);
@@ -613,7 +622,13 @@ export function CanvasPanel({projectPath, project}) {
     }
     if (e.key === 'Delete' || e.key === 'Backspace') {
       if (isTypingTarget(e.target)) return;
-      if (selection.length) { e.preventDefault(); deleteSelection(); }
+      if (selection.length) {
+        e.preventDefault();
+        // 只选到 CAD 图元时不能删：图元是只读事实，要改就「判为无效 / 忽略」。
+        const onlyEntities = selection.every(s => s.type === 'entity');
+        if (onlyEntities) setError('CAD 原图元不可删除，可在右侧点「忽略」把它排除；要改构件请先指派类别。');
+        else deleteSelection();
+      }
       return;
     }
     if (e.key === 'F' && !mod) { fitAll(); return; }
@@ -668,7 +683,7 @@ export function CanvasPanel({projectPath, project}) {
     switch (d.kind) {
       case 'wall': return {kind: 'wall', from: d.from, to: d.to, thicknessMm: Number(d.thicknessMm) || 200, ...(d.replaceHandle ? {replaceHandle: d.replaceHandle} : {}), ...common};
       case 'column': return {kind: 'column', polygon: d.ring, ...(d.replaceHandle ? {replaceHandle: d.replaceHandle} : {}), ...common};
-      case 'door': return {kind: 'door', from: d.from, to: d.to, thicknessMm: Number(d.thicknessMm) || 200, heightMm: Number(d.heightMm) || 2100, hinge: d.hinge || 'left', openDirection: d.openDirection || 'in', ...(d.replaceHandle ? {replaceHandle: d.replaceHandle} : {}), ...common};
+      case 'door': return {kind: 'door', doorType: d.doorType || 'swing', from: d.from, to: d.to, thicknessMm: Number(d.thicknessMm) || 200, heightMm: Number(d.heightMm) || 2100, ...(d.doorType === 'sliding' ? {} : {hinge: d.hinge || 'left', openDirection: d.openDirection || 'in'}), ...(d.replaceHandle ? {replaceHandle: d.replaceHandle} : {}), ...common};
       case 'window': return {kind: 'window', from: d.from, to: d.to, thicknessMm: Number(d.thicknessMm) || 200, sillMm: Number(d.sillMm) || 900, headMm: Number(d.headMm) || 2100, ...(d.replaceHandle ? {replaceHandle: d.replaceHandle} : {}), ...common};
       case 'invalid': return {kind: 'invalid', handle: d.handle, reason: d.reason || '人工判为无效'};
       case 'remove': return {kind: 'remove', handle: d.handle, reason: d.reason || '人工删除'};
@@ -972,6 +987,11 @@ export function CanvasPanel({projectPath, project}) {
       </div>
 
       <div class="canvas-status" key="status" data-testid="canvas-status">
+        {underlayMismatch && (
+          <span style={{color: '#b45309', fontWeight: 600}} data-testid="underlay-mismatch">
+            底图坐标与图纸范围不重合，建议重新栅格化或在图层里对齐底图
+          </span>
+        )}
         <span>{toolInfo?.name} · {toolHint(tool)}</span>
         {snap && <span>吸附：{snap.type}</span>}
         {mousePoint && <span>{Math.round(mousePoint[0])}, {Math.round(mousePoint[1])} mm</span>}

@@ -69,13 +69,18 @@ export function traceItem(item) {
       return {kind: 'wall', from: pair(item.from), to: pair(item.to), thicknessMm: num(item.thicknessMm), ...common};
     case 'column':
       return {kind: 'column', polygon: Array.isArray(item.polygon) ? item.polygon.map(pair) : [], ...common};
-    case 'door':
+    case 'door': {
+      // 门型：平开（默认）/ 推拉 / 双扇。推拉不产生 90° 开启端，否则宽门会甩出一条几米长的扇线。
+      const doorType = ['swing', 'sliding', 'double'].includes(item.doorType) ? item.doorType : 'swing';
       return {
-        kind: 'door', from: pair(item.from), to: pair(item.to),
-        hinge: item.hinge === 'right' ? 'right' : 'left',
-        openDirection: item.openDirection === 'out' ? 'out' : 'in',
+        kind: 'door', doorType, from: pair(item.from), to: pair(item.to),
+        ...(doorType === 'sliding' ? {} : {
+          hinge: item.hinge === 'right' ? 'right' : 'left',
+          openDirection: item.openDirection === 'out' ? 'out' : 'in'
+        }),
         thicknessMm: num(item.thicknessMm), heightMm: num(item.heightMm), ...common
       };
+    }
     case 'window':
       return {
         kind: 'window', from: pair(item.from), to: pair(item.to),
@@ -123,8 +128,12 @@ export function validateTraceItem(item) {
     if (!Number.isFinite(item.heightMm) || item.heightMm < LIMITS.minDoorHeightMm || item.heightMm > LIMITS.maxDoorHeightMm) {
       problems.push(`门高需在 ${LIMITS.minDoorHeightMm}–${LIMITS.maxDoorHeightMm}mm 之间`);
     }
-    if (!['left', 'right'].includes(item.hinge)) problems.push('铰链侧只能是 left / right');
-    if (!['in', 'out'].includes(item.openDirection)) problems.push('开启方向只能是 in / out');
+    if (!['swing', 'sliding', 'double'].includes(item.doorType || 'swing')) problems.push('门型只能是 swing / sliding / double');
+    // 推拉门没有铰链与开启方向；平开与双扇才需要。
+    if ((item.doorType || 'swing') !== 'sliding') {
+      if (!['left', 'right'].includes(item.hinge)) problems.push('铰链侧只能是 left / right');
+      if (!['in', 'out'].includes(item.openDirection)) problems.push('开启方向只能是 in / out');
+    }
   }
   if (item.kind === 'window') {
     if (width < LIMITS.minOpeningMm || width > LIMITS.maxOpeningMm) problems.push(`窗宽需在 ${LIMITS.minOpeningMm}–${LIMITS.maxOpeningMm}mm 之间`);

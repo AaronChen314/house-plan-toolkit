@@ -169,7 +169,7 @@ export function evaluateDesignVersion(ctx, {scheme, seq} = {}) {
     model: modelCheck,
     ...(rejectedIssues.length ? {design: {passed: false, issues: rejectedIssues}} : {}),
     demolition: demolitionCheck,
-    openings: checkOpenings(mergedModel),
+    openings: checkOpenings(mergedModel, {confirmations: dataset?.confirmations || []}),
     circulation: checkCirculation(mergedModel)
   };
   const result = summarizeChecks(checks);

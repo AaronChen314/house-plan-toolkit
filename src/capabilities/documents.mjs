@@ -11,7 +11,7 @@ import {
 import {demolitionSpec} from '../domain/demolition.mjs';
 import {mergeDesign} from '../domain/design.mjs';
 import {renderSheet, renderTextSummary, svgLayerIds} from '../domain/sheet.mjs';
-import {outOfFrame, projectSheet} from '../domain/sheet-projection.mjs';
+import {autoFitScale, drawingArea, outOfFrame, projectSheet, specBounds} from '../domain/sheet-projection.mjs';
 import {existingDoc, summarizeManifest, upsertDoc, withStaleness} from '../domain/documents.mjs';
 import {putDeliverable, readManifest, writeManifest} from '../store/documents.mjs';
 import {sha256 as digest} from '../store/atomic.mjs';
@@ -94,7 +94,10 @@ export const capabilities = [
       }
 
       const source = demolitionSpec(merged.model, {title, scale, floor, notes: []});
-      const spec = projectSheet(source, {scale});
+      const resolvedScale = Number.isFinite(scale) && scale > 0
+        ? scale
+        : autoFitScale(specBounds(source), drawingArea());
+      const spec = projectSheet(source, {scale: resolvedScale});
       const sheetProblems = validateSheetSpec(spec);
       if (sheetProblems.length) throw fail('E_DATA_INVALID', `图面数据不合法：${sheetProblems.join('；')}`, {problems: sheetProblems});
       const outside = outOfFrame(spec);

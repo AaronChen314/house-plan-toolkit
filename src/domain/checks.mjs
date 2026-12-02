@@ -2,10 +2,23 @@
 // 三组规则各自独立返回 {passed, issues}，由 summarizeChecks 合并；能力层只负责编排与文案。
 import {pointInPoly, polygonsIntersect} from './geometry.mjs';
 
-// 阈值按毫米给，出处是常规住宅净宽：入户门 900、室内门 800、窗洞 600、通道 900。
+// 阈值按毫米给，出处是常规住宅净宽：入户门 900、室内门 800、卫生间 700、淋浴/壁柜/隔扇 550、窗洞 600、通道 900。
 export const MIN_DOOR_CLEAR_MM = 800;
 export const MIN_WINDOW_CLEAR_MM = 600;
 export const MIN_CORRIDOR_CLEAR_MM = 900;
+
+export const DOOR_ROLES = ['entry', 'room', 'bath', 'shower', 'closet', 'sliding', 'panel'];
+export const DOOR_MIN_CLEAR_MM = {
+  entry: 900,
+  room: 800,
+  bath: 700,
+  shower: 550,
+  closet: 550,
+  sliding: 600,
+  panel: 550
+};
+const NON_BLOCKING_DOOR_ROLES = new Set(['shower', 'closet', 'panel']);
+const DOOR_EXEMPT_FIELDS = new Set(['widthMm', 'openingWidthMm', 'doorWidth', 'doorRole', 'door-too-narrow']);
 
 // 规则标识固定，能力层与界面的 byRule 用同一套名字。
 export const CHECK_RULES = ['demolition', 'openings', 'circulation'];
@@ -127,21 +140,55 @@ export function checkDemolition(data) {
   return summarize(issues);
 }
 
-// 净空：门洞 < 800 是 error，窗洞 < 600 是 warning，家具挡住门扇开启范围是 error。
-export function checkOpenings(data) {
+function resolveDoorRole(door) {
+  if (typeof door?.doorRole === 'string' && DOOR_ROLES.includes(door.doorRole)) return door.doorRole;
+  const label = String(door?.label ?? '');
+  if (/淋浴/.test(label)) return 'shower';
+  if (door?.doorType === 'sliding') return 'sliding';
+  return 'room';
+}
+
+function isDoorWidthExempt(confirmations, floorId, door) {
+  if (!Array.isArray(confirmations) || !confirmations.length) return false;
+  const ids = new Set();
+  for (const key of [door?.id, door?.handle]) {
+    if (typeof key !== 'string' || !key.trim()) continue;
+    const id = key.trim();
+    ids.add(id);
+    if (floorId) ids.add(`${floorId}:${id}`);
+  }
+  if (!ids.size) return false;
+  return confirmations.some(c => (
+    c && c.invalid !== true
+    && DOOR_EXEMPT_FIELDS.has(String(c.field ?? ''))
+    && ids.has(String(c.object ?? '').trim())
+  ));
+}
+
+// 净空：普通通行门 < 800 是 error，淋浴/壁柜/隔扇放宽至 550 且不阻断定稿；已人工确认的门洞豁免阻断；
+// 窗洞 < 600 是 warning，家具挡住门扇开启范围是 error。
+export function checkOpenings(data, options = {}) {
   const issues = [];
+  const confirmations = Array.isArray(options?.confirmations) ? options.confirmations : [];
   for (const floor of floorsOf(data)) {
     const furniture = (floor.furniture || []).map((item, i) => ({
       item, polys: footprintPolys(item), object: objectOf(floor, 'furniture', item, i)
     }));
 
     for (const [i, door] of (floor.doors || []).entries()) {
+      if (door?.sealed === true || door?.action === 'seal') continue;
       const object = objectOf(floor, 'doors', door, i);
       const label = door.label || door.id || object;
       const width = doorWidth(door);
-      if (width !== null && width < MIN_DOOR_CLEAR_MM) {
-        issues.push(issue('error', 'door-too-narrow', object,
-          `${label} 门洞净宽 ${Math.round(width)} mm，小于 ${MIN_DOOR_CLEAR_MM} mm，搬运与疏散都不够。`));
+      const role = resolveDoorRole(door);
+      const minClear = DOOR_MIN_CLEAR_MM[role] ?? MIN_DOOR_CLEAR_MM;
+      if (width !== null && width < minClear) {
+        const exempted = isDoorWidthExempt(confirmations, floor.id, door);
+        const nonBlocking = NON_BLOCKING_DOOR_ROLES.has(role) || exempted;
+        issues.push(issue(nonBlocking ? 'warning' : 'error', 'door-too-narrow', object,
+          exempted
+            ? `${label} 门洞净宽 ${Math.round(width)} mm（小于 ${minClear} mm，已人工确认豁免）。`
+            : `${label} 门洞净宽 ${Math.round(width)} mm，小于 ${minClear} mm${NON_BLOCKING_DOOR_ROLES.has(role) ? '，请复核使用舒适度。' : '，搬运与疏散都不够。'}`));
       }
       const sweep = swingTriangle(door);
       if (!sweep) continue;

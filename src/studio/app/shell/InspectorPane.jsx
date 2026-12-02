@@ -174,8 +174,10 @@ export function InspectorPane({state, project, projectPath = '', view, model, me
     if (!isDemolished) actions.setTab('changes');
   }
 
-  function commitBasis(target) {
-    const text = basisDraft.id === selection.id ? basisDraft.text.trim() : '';
+  function commitBasis(target, explicitText = null) {
+    const text = typeof explicitText === 'string'
+      ? explicitText.trim()
+      : (basisDraft.id === selection.id ? basisDraft.text.trim() : '');
     if (!text) return;
     actions.mutate((draft) => {
       const list = Array.isArray(draft.walls) ? draft.walls : [];
@@ -417,7 +419,7 @@ export function InspectorPane({state, project, projectPath = '', view, model, me
                           type="button"
                           onClick={() => {
                             setBasisDraft({id: selection.id, text});
-                            commitBasis(selectionHit.item);
+                            commitBasis(selectionHit.item, text);
                           }}
                         >
                           填入：{text.slice(0, 8)}…
@@ -488,8 +490,18 @@ export function InspectorPane({state, project, projectPath = '', view, model, me
                       ? `${Math.round(selectionHit.item.bounds[2] - selectionHit.item.bounds[0])} × ${Math.round(selectionHit.item.bounds[3] - selectionHit.item.bounds[1])} mm`
                       : '—'}
                   </span>
+                  {Number.isFinite(selectionHit.item.heightMm) && (
+                    <Fragment>
+                      <span class="k">离地 / 高度</span>
+                      <span class="v mono">{Math.round(selectionHit.item.baseMm ?? 0)} / {Math.round(selectionHit.item.heightMm)} mm</span>
+                    </Fragment>
+                  )}
                   <span class="k">来源</span>
-                  <span class="v">{selectionHit.item.provenance === 'design' ? '本方案新增' : '原图已有'}</span>
+                  <span class="v">
+                    {selectionHit.item.action === 'move'
+                      ? '本方案移动'
+                      : (selectionHit.item.provenance === 'design' && !(selectionHit.item.sourceHandles?.length) ? '本方案新增' : '原图已有')}
+                  </span>
                 </div>
               </section>
             )}

@@ -169,7 +169,7 @@ test('space doc render / check / list 可用', async () => {
   const render = space('doc', 'render', '--project', file, '--scheme', 'a', '--seq', '1');
   assert.equal(render.status, 0, render.stdout + render.stderr);
   assert.match(render.stdout, /拆改图 · a#001/);
-  assert.match(render.stdout, /比例 1:100/);
+  assert.match(render.stdout, /比例 1:(?:20|25|30|40|50|75|100)\b/);
 
   const check = space('doc', 'check', '--project', file);
   assert.equal(check.status, 0, check.stderr);

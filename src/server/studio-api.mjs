@@ -461,7 +461,7 @@ function handleDesign(store, url) {
   const prepared = prepareModel(merged.model);
   const modelReport = validateModel(prepared);
   const demolitionReport = checkDemolition(prepared);
-  const openingsReport = checkOpenings(prepared);
+  const openingsReport = checkOpenings(prepared, {confirmations: dataset.confirmations || []});
   const circulationReport = checkCirculation(prepared);
   const rejectedIssues = merged.rejected.map(item => ({
     severity: 'error',

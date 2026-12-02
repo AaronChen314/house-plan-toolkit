@@ -54,6 +54,17 @@ export function fitScale(requested, bounds, area) {
   return ladder.at(-1);
 }
 
+// 未显式指定比例时，从标准阶梯中自动挑选最紧凑且留有边距的推荐比例，避免住宅平面在 A1 图框中过小。
+export function autoFitScale(bounds, area, {fillRatio = 0.88} = {}) {
+  if (!bounds || !(bounds.width > 0 || bounds.height > 0)) return SHEET_DEFAULTS.scale;
+  const targetW = area.width * fillRatio;
+  const targetH = area.height * fillRatio;
+  for (const candidate of SCALE_LADDER) {
+    if (bounds.width / candidate <= targetW && bounds.height / candidate <= targetH) return candidate;
+  }
+  return SCALE_LADDER.at(-1);
+}
+
 // 投影：按比例缩小后在图框内居中；文字高度与标注偏移一起换算成图纸毫米。
 export function projectSheet(spec, {scale, size = {}, margin = SHEET_DEFAULTS.margin, titleBlock = TITLE_BLOCK_MM} = {}) {
   const bounds = specBounds(spec);

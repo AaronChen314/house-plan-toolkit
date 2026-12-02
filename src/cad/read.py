@@ -1,8 +1,47 @@
 """Source-preserving DXF inspection. No semantic recolouring or bearing inference."""
 from pathlib import Path
-import argparse,json,hashlib
+import argparse,json,hashlib,math
 import ezdxf
 from ezdxf import path as dp,bbox
+
+
+def _dim_text_height(e,doc):
+ try: return float(doc.dimstyles.get(e.dxf.dimstyle).dxf.get('dimtxt',2.5))
+ except Exception: return 2.5
+
+def _linear_measure(e):
+ "DIMENSION 实体上通常没有 actual_measurement（42），只能按量点与角度算。"
+ d=e.dxf;p2=d.get('defpoint2');p3=d.get('defpoint3')
+ if p2 is None or p3 is None: return None
+ dimtype=int(d.get('dimtype',0))&7
+ if dimtype in (0,1):
+  if dimtype==0:
+   ang=math.radians(d.get('angle',0) or 0);ux,uy=math.cos(ang),math.sin(ang)
+  else:
+   dx,dy=p3.x-p2.x,p3.y-p2.y;L=math.hypot(dx,dy) or 1;ux,uy=dx/L,dy/L
+  return abs((p3.x-p2.x)*ux+(p3.y-p2.y)*uy)
+ return math.hypot(p3.x-p2.x,p3.y-p2.y)
+
+def _dimension_row(e,doc):
+ """DIMENSION → 可画的行。不展开 *D 块：LibreDWG 转出的 87 条标注常共用同一个匿名块，
+ 按条展开会重复 87 遍，几何必须从 DIMENSION 自身属性算。"""
+ d=e.dxf
+ def pt(key):
+  p=d.get(key)
+  return [round(p.x,3),round(-p.y,3)] if p is not None else None
+ p1=pt('defpoint');p2=pt('defpoint2');p3=pt('defpoint3')
+ measured=_linear_measure(e)
+ raw=(d.get('text','') or '').strip()
+ num=f'{measured:.0f}' if measured is not None else ''
+ text=raw.replace('<>',num) if raw not in ('','<>') else num
+ at=pt('text_midpoint') or ([round((p2[0]+p3[0])/2,3),round((p2[1]+p3[1])/2,3)] if p2 and p3 else p2 or p1)
+ return {
+  'points':[p for p in (p2,p3) if p],
+  'dimLine':[p for p in (p1,p2,p3) if p],
+  'text':text,'at':at,'height':round(_dim_text_height(e,doc),3),
+  'measurement':round(measured,3) if measured is not None else None,
+  'dimtype':int(d.get('dimtype',0))&7
+ }
 
 def inspect(source,box=None,expand=True):
  doc=ezdxf.readfile(source);rows=[];issues=[]
@@ -47,7 +86,11 @@ def inspect(source,box=None,expand=True):
   if box and b.has_data and (b.extmax.x<box[0] or b.extmin.x>box[2] or b.extmax.y<box[1] or b.extmin.y>box[3]):return
   row={'id':identity,'handle':handle,'blockPath':list(chain),'type':e.dxftype(),'layer':e.dxf.layer,'effectiveLayer':effective_layer,'aci':aci,'resolvedAci':resolved,'linetype':e.dxf.get('linetype','BYLAYER')}
   try:
-   if e.dxftype() in ['TEXT','MTEXT','ATTRIB','ATTDEF']:
+   if e.dxftype()=='DIMENSION':
+    row.update(_dimension_row(e,doc))
+    if not row['points'] and not row['at']:
+     row['unrenderedReason']='dimension without definition points'
+   elif e.dxftype() in ['TEXT','MTEXT','ATTRIB','ATTDEF']:
     p=e.dxf.insert;row.update(text=e.plain_text() if hasattr(e,'plain_text') else e.dxf.text,at=[p.x,-p.y],height=(e.dxf.get('char_height',100) if e.dxftype()=='MTEXT' else e.dxf.get('height',100)),rotation=-e.dxf.get('rotation',0))
    else:row['points']=[[float(p.x),float(-p.y)] for p in dp.make_path(e).flattening(.5)]
   except (TypeError,ValueError,AttributeError) as exc:

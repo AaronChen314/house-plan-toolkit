@@ -60,6 +60,25 @@ export function calibrateByTwoPoints({a, b, distanceMm, rotationDeg = 0, anchorP
   };
 }
 
+// 图片像素 → 屏幕像素的仿射（画 canvas 用）。
+// 两套坐标都是 y 向下，所以不需要任何“再翻一次”；图片的 x/y 基向量直接由四角相减得到，
+// rotationDeg 已经包含在四角里，这里不再单独处理旋转。
+// 返回 {a,b,c,d,e,f}，调用方按需要乘上 dpr。
+export function underlayAffine(placement, {width, height, view, rect} = {}) {
+  if (!placement?.corners?.length || !(width > 0) || !(height > 0) || !view || !rect) return null;
+  const [c0, c1, , c3] = placement.corners;
+  const sx = rect.width / view.w;
+  const sy = rect.height / view.h;
+  return {
+    a: ((c1[0] - c0[0]) / width) * sx,
+    b: ((c1[1] - c0[1]) / width) * sy,
+    c: ((c3[0] - c0[0]) / height) * sx,
+    d: ((c3[1] - c0[1]) / height) * sy,
+    e: (c0[0] - view.x) * sx,
+    f: (c0[1] - view.y) * sy
+  };
+}
+
 // 底图在模型坐标系里的四角（按图片的 左上、右上、右下、左下 顺序）。
 // 画布用它对图片做仿射变换，不依赖任何渲染细节。
 export function underlayPlacement(underlay, {width, height}) {
@@ -67,4 +86,15 @@ export function underlayPlacement(underlay, {width, height}) {
   const corners = [[0, 0], [width, 0], [width, height], [0, height]]
     .map(([px, py]) => pixelToModel(underlay, [px, py], height));
   return {corners, widthMm: round(width * Number(underlay.mmPerPx)), heightMm: round(height * Number(underlay.mmPerPx))};
+}
+
+// 检查底图外包矩形是否与目标图纸/模型包围盒有交叠（用于识别旧版坐标原点导致的底图偏离）。
+export function underlayOverlapsBox(underlay, {width, height}, targetBox) {
+  if (!Array.isArray(targetBox) || targetBox.length !== 4 || !targetBox.every(Number.isFinite)) return true;
+  const placement = underlayPlacement(underlay, {width, height});
+  if (!placement) return true;
+  const xs = placement.corners.map(c => c[0]);
+  const ys = placement.corners.map(c => c[1]);
+  const uBox = [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)];
+  return !(uBox[2] < targetBox[0] || uBox[0] > targetBox[2] || uBox[3] < targetBox[1] || uBox[1] > targetBox[3]);
 }

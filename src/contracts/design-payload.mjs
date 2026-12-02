@@ -15,6 +15,10 @@ export const DESIGN_OPENING_ACTIONS = ['resize', 'flip', 'seal'];
 export const DESIGN_ADDITION_KINDS = ['wall', 'column', 'door', 'window'];
 // 家具动作：新增、移动、替换、隐藏。
 export const DESIGN_FURNITURE_OPS = ['add', 'move', 'replace', 'hide'];
+// 定制柜/设备角色：透传到 space-model/v1。
+export const DESIGN_CABINET_ROLES = ['full', 'counter', 'low', 'bar', 'appliance'];
+// 门洞功能角色：透传到 space-model/v1，供 program.check 分档校验。
+export const DESIGN_DOOR_ROLES = ['entry', 'room', 'bath', 'shower', 'closet', 'sliding', 'panel'];
 
 // 新增构件与家具的独立命名空间：与原图 handle（H8 / D4）严格隔离。
 export const DESIGN_ID_PREFIX = 'D-';
@@ -196,6 +200,9 @@ export function validateDesignPayload(obj) {
     if (item.heightMm !== undefined && (!isNumber(item.heightMm) || item.heightMm <= 0)) problems.push(`${at}.heightMm 必须为正数`);
     if (item.thicknessMm !== undefined && (!isNumber(item.thicknessMm) || item.thicknessMm <= 0)) problems.push(`${at}.thicknessMm 必须为正数`);
 
+    if (item.kind === 'door' && item.doorRole !== undefined && !DESIGN_DOOR_ROLES.includes(item.doorRole)) {
+      problems.push(`${at}.doorRole 只能是 ${DESIGN_DOOR_ROLES.join(' / ')}`);
+    }
     if (item.kind === 'wall' || item.kind === 'column') {
       if (item.polygon !== undefined && item.polygon !== null) {
         problems.push(...polygonProblems(item.polygon, `${at}.polygon`));
@@ -240,13 +247,70 @@ export function validateDesignPayload(obj) {
       if (!isText(item.floor)) problems.push(`${at}.floor 不能为空`);
       const hasBounds = item.bounds !== undefined && item.bounds !== null;
       const hasFootprint = item.footprint !== undefined && item.footprint !== null;
-      if (!hasBounds && !hasFootprint) problems.push(`${at} 需要 bounds 或 footprint`);
+      const hasVectors = Array.isArray(item.vectors) && item.vectors.length > 0;
+      if (!hasBounds && !hasFootprint && !hasVectors) problems.push(`${at} 需要 bounds、footprint 或 vectors`);
     }
     if (item.bounds !== undefined && item.bounds !== null) problems.push(...validateBounds(item.bounds, at));
     if (item.footprint !== undefined && item.footprint !== null && !Array.isArray(item.footprint) && !isObject(item.footprint)) {
       problems.push(`${at}.footprint 需要点环、多边形或多边形数组`);
     }
-    if (item.heightMm !== undefined && (!isNumber(item.heightMm) || item.heightMm <= 0)) problems.push(`${at}.heightMm 必须为正数`);
+    if (item.heightMm !== undefined && item.heightMm !== null && (!isNumber(item.heightMm) || item.heightMm <= 0)) {
+      problems.push(`${at}.heightMm 必须为正数`);
+    }
+    if (item.baseMm !== undefined && (!isNumber(item.baseMm) || item.baseMm < 0)) {
+      problems.push(`${at}.baseMm 必须是非负数`);
+    }
+    if (item.cabinetRole !== undefined && item.cabinetRole !== null && !DESIGN_CABINET_ROLES.includes(item.cabinetRole)) {
+      problems.push(`${at}.cabinetRole 只能是 ${DESIGN_CABINET_ROLES.join(' / ')}`);
+    }
+    if (item.sourceHandles !== undefined) {
+      if (!Array.isArray(item.sourceHandles) || item.sourceHandles.some(h => !isText(h))) {
+        problems.push(`${at}.sourceHandles 必须是非空字符串数组`);
+      }
+    }
+    if (item.dx !== undefined && !isNumber(item.dx)) problems.push(`${at}.dx 必须是数字`);
+    if (item.dy !== undefined && !isNumber(item.dy)) problems.push(`${at}.dy 必须是数字`);
+    if (item.transform !== undefined && item.transform !== null) {
+      if (!isObject(item.transform)) {
+        problems.push(`${at}.transform 必须是对象`);
+      } else {
+        for (const f of ['x', 'y', 'rotationDeg']) {
+          if (item.transform[f] !== undefined && !isNumber(item.transform[f])) {
+            problems.push(`${at}.transform.${f} 必须是数字`);
+          }
+        }
+      }
+    }
+    if (item.vectors !== undefined && item.vectors !== null) {
+      if (!Array.isArray(item.vectors)) {
+        problems.push(`${at}.vectors 必须是数组`);
+      } else {
+        for (const [vi, vec] of item.vectors.entries()) {
+          const pts = Array.isArray(vec) ? vec : vec?.points;
+          if (!Array.isArray(pts) || pts.length < 2 || pts.some(p => !isPoint(p))) {
+            problems.push(`${at}.vectors[${vi}] 需要至少 2 个有效坐标点`);
+          }
+        }
+      }
+    }
+    if (item.parts !== undefined && item.parts !== null) {
+      if (!Array.isArray(item.parts)) {
+        problems.push(`${at}.parts 必须是数组`);
+      } else {
+        for (const [pi, part] of item.parts.entries()) {
+          if (!isObject(part) || (part.footprint === undefined || part.footprint === null)) {
+            problems.push(`${at}.parts[${pi}] 需要包含 footprint 的对象`);
+          } else {
+            if (part.baseMm !== undefined && (!isNumber(part.baseMm) || part.baseMm < 0)) {
+              problems.push(`${at}.parts[${pi}].baseMm 必须是非负数`);
+            }
+            if (part.heightMm !== undefined && (!isNumber(part.heightMm) || part.heightMm <= 0)) {
+              problems.push(`${at}.parts[${pi}].heightMm 必须为正数`);
+            }
+          }
+        }
+      }
+    }
     if (item.rotationDeg !== undefined && !isNumber(item.rotationDeg)) problems.push(`${at}.rotationDeg 必须是数字`);
     if (item.label !== undefined && !isText(item.label)) problems.push(`${at}.label 不能为空`);
     if (item.basis !== undefined && !isText(item.basis)) problems.push(`${at}.basis 不能为空`);

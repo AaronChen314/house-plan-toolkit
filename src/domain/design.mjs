@@ -7,6 +7,12 @@
 import {normalizeDesignPayload} from '../contracts/design-payload.mjs';
 import {ringArea} from './geometry.mjs';
 import {DEFAULT_WALL_THICKNESS_MM} from './demolition.mjs';
+import {
+  extractFootprintFromVectors,
+  normalizeTransform,
+  transformPolygon,
+  worldVectorsOf
+} from './vectors.mjs';
 
 // 风险分级由粗到细：表现（机位）→ 配置（家具/房间）→ 结构（拆改/新砌）。
 export const PAYLOAD_RISKS = ['none', 'presentation', 'configurable', 'structural'];
@@ -433,7 +439,8 @@ export function mergeDesign(baseModel, payload, options = {}) {
         closedEnd: end,
         openEnd: [start[0] + normal[0] * widthMm, start[1] + normal[1] * widthMm],
         heightMm,
-        thicknessMm: isNumber(addition.thicknessMm) ? addition.thicknessMm : 40
+        thicknessMm: isNumber(addition.thicknessMm) ? addition.thicknessMm : 40,
+        ...(isText(addition.doorRole) ? {doorRole: addition.doorRole} : {})
       });
     } else {
       const sillMm = isNumber(addition.sillMm) ? addition.sillMm : 900;
@@ -468,32 +475,50 @@ export function mergeDesign(baseModel, payload, options = {}) {
         reject('furniture', change.id, `家具 id 已存在：${change.id}`);
         continue;
       }
+      const hasVectors = Array.isArray(change.vectors) && change.vectors.length > 0;
+      const transform = change.transform ? normalizeTransform(change.transform) : null;
       const polygonList = change.footprint ? polygonListOf(change.footprint) : [];
       const rawBounds = Array.isArray(change.bounds) && change.bounds.length === 4 && change.bounds.every(Number.isFinite)
         ? change.bounds.map(Number)
         : null;
-      const footprint = polygonList.length ? polygonList : (rawBounds ? [rectPolygon(rawBounds)] : []);
-      const resolvedBounds = rawBounds ?? boundsOfPolys(footprint);
-      if (!footprint.length || !resolvedBounds) { reject('furniture', change.id, '缺少可用的 bounds 或 footprint'); continue; }
-      if (!isNumber(change.heightMm)) { reject('furniture', change.id, '散件家具必须给 heightMm'); continue; }
+      let footprint = polygonList.length ? polygonList : (rawBounds ? [rectPolygon(rawBounds)] : []);
+      let resolvedBounds = rawBounds ?? (footprint.length ? boundsOfPolys(footprint) : null);
+      if ((!footprint.length || !resolvedBounds) && hasVectors) {
+        const derived = extractFootprintFromVectors(worldVectorsOf({vectors: change.vectors, transform}));
+        if (!footprint.length) footprint = derived.footprint;
+        if (!resolvedBounds) resolvedBounds = derived.bounds;
+      }
+      if (!footprint.length || !resolvedBounds) { reject('furniture', change.id, '缺少可用的 bounds、footprint 或 vectors'); continue; }
+      const isFullCabinet = change.cabinetRole === 'full';
+      if (!isFullCabinet && !isNumber(change.heightMm)) { reject('furniture', change.id, '散件家具必须给 heightMm'); continue; }
 
-      floor.furniture.push({
+      const baseMm = isNumber(change.baseMm) && change.baseMm >= 0 ? change.baseMm : 0;
+      const sourceHandles = Array.isArray(change.sourceHandles)
+        ? change.sourceHandles.filter(isText)
+        : [];
+      const item = {
         id: change.id,
         kind: isText(change.kind) ? change.kind : 'furniture',
         label: isText(change.label) ? change.label : change.id,
         ...(isText(change.assetId) ? {assetId: change.assetId} : {}),
+        ...(isText(change.cabinetRole) ? {cabinetRole: change.cabinetRole} : {}),
+        ...(isNumber(change.facing) ? {facing: change.facing} : {}),
         footprint,
         bounds: resolvedBounds,
-        heightMm: change.heightMm,
-        rotationDeg: isNumber(change.rotationDeg) ? change.rotationDeg : 0,
+        heightMm: isNumber(change.heightMm) ? change.heightMm : null,
+        rotationDeg: isNumber(change.rotationDeg) ? change.rotationDeg : (transform?.rotationDeg ?? 0),
         heightFrom: 'design',
-        baseMm: 0,
+        baseMm,
         detail: [],
-        sourceHandles: [],
+        sourceHandles,
         action: 'add',
         provenance: 'design',
         basis: isText(change.basis) ? change.basis : undefined
-      });
+      };
+      if (hasVectors) item.vectors = structuredClone(change.vectors);
+      if (transform) item.transform = transform;
+      if (Array.isArray(change.parts) && change.parts.length) item.parts = structuredClone(change.parts);
+      floor.furniture.push(item);
       applied.push({kind: 'furniture', target: change.id, action: 'add'});
       continue;
     }
@@ -516,11 +541,57 @@ export function mergeDesign(baseModel, payload, options = {}) {
       if (isText(change.label)) item.label = change.label;
       if (change.assetId !== undefined) item.assetId = change.assetId ?? null;
       if (isNumber(change.heightMm)) item.heightMm = change.heightMm;
+      if (isNumber(change.baseMm) && change.baseMm >= 0) item.baseMm = change.baseMm;
+      if (change.cabinetRole !== undefined) item.cabinetRole = change.cabinetRole ?? undefined;
+      if (Array.isArray(change.sourceHandles)) item.sourceHandles = change.sourceHandles.filter(isText);
+      if (Array.isArray(change.vectors)) item.vectors = structuredClone(change.vectors);
+      if (change.transform) item.transform = normalizeTransform(change.transform);
+      if (Array.isArray(change.parts)) item.parts = structuredClone(change.parts);
     }
+
+    const hasRigidDelta = isNumber(change.dx) || isNumber(change.dy) || (change.op === 'move' && isNumber(change.rotationDeg) && !change.bounds && !change.footprint);
+    if (hasRigidDelta) {
+      const dx = isNumber(change.dx) ? change.dx : 0;
+      const dy = isNumber(change.dy) ? change.dy : 0;
+      const prevRot = Number.isFinite(item.transform?.rotationDeg) ? item.transform.rotationDeg : (Number.isFinite(item.rotationDeg) ? item.rotationDeg : 0);
+      const nextRot = isNumber(change.rotationDeg) ? change.rotationDeg : prevRot;
+      const dRot = nextRot - prevRot;
+      const oldBounds = Array.isArray(item.bounds) && item.bounds.length === 4 ? item.bounds : boundsOfPolys(polygonListOf(item.footprint));
+      const anchor = item.transform
+        ? [item.transform.x, item.transform.y]
+        : (oldBounds ? [(oldBounds[0] + oldBounds[2]) / 2, (oldBounds[1] + oldBounds[3]) / 2] : [0, 0]);
+      if (item.transform) {
+        item.transform = {x: item.transform.x + dx, y: item.transform.y + dy, rotationDeg: nextRot};
+      }
+      const curPolys = polygonListOf(item.footprint);
+      if (curPolys.length) {
+        const movedPolys = curPolys.map(p => transformPolygon(p, {dx, dy, rotationDeg: dRot, anchor})).filter(Boolean);
+        if (movedPolys.length) {
+          item.footprint = movedPolys;
+          item.bounds = boundsOfPolys(movedPolys);
+        }
+      } else if (oldBounds) {
+        item.bounds = [oldBounds[0] + dx, oldBounds[1] + dy, oldBounds[2] + dx, oldBounds[3] + dy];
+        item.footprint = [rectPolygon(item.bounds)];
+      }
+      item.rotationDeg = nextRot;
+    }
+
+    if (isNumber(change.baseMm) && change.baseMm >= 0) item.baseMm = change.baseMm;
+    if (change.transform && change.op !== 'replace') item.transform = normalizeTransform(change.transform);
+
     const nextBounds = Array.isArray(change.bounds) && change.bounds.length === 4 && change.bounds.every(Number.isFinite)
       ? change.bounds.map(Number)
       : null;
-    if (nextBounds) item.bounds = nextBounds;
+    if (nextBounds) {
+      const oldBounds = Array.isArray(item.bounds) && item.bounds.length === 4 ? item.bounds : boundsOfPolys(polygonListOf(item.footprint));
+      if (item.transform && oldBounds && !hasRigidDelta) {
+        const dx = (nextBounds[0] + nextBounds[2]) / 2 - (oldBounds[0] + oldBounds[2]) / 2;
+        const dy = (nextBounds[1] + nextBounds[3]) / 2 - (oldBounds[1] + oldBounds[3]) / 2;
+        item.transform = {...item.transform, x: item.transform.x + dx, y: item.transform.y + dy};
+      }
+      item.bounds = nextBounds;
+    }
     if (change.footprint !== undefined && change.footprint !== null) {
       const polys = polygonListOf(change.footprint);
       if (polys.length) item.footprint = polys;
@@ -528,7 +599,10 @@ export function mergeDesign(baseModel, payload, options = {}) {
       // 只给 bounds 的移动/替换：footprint 跟着新包围盒走，避免几何与包围盒脱节。
       item.footprint = [rectPolygon(nextBounds)];
     }
-    if (isNumber(change.rotationDeg)) item.rotationDeg = change.rotationDeg;
+    if (isNumber(change.rotationDeg)) {
+      item.rotationDeg = change.rotationDeg;
+      if (item.transform && !hasRigidDelta) item.transform = {...item.transform, rotationDeg: change.rotationDeg};
+    }
     item.action = change.op;
     if (isText(change.basis)) item.basis = change.basis;
 

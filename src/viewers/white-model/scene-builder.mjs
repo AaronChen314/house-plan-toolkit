@@ -169,6 +169,7 @@ function polygonsOf(item) {
   if (Array.isArray(item?.outer) && item.outer.length >= 3) list.push(item);
   if (item?.polygon) list.push(item.polygon);
   if (Array.isArray(item?.footprint)) list.push(...item.footprint);
+  else if (item?.footprint && Array.isArray(item.footprint.outer)) list.push(item.footprint);
   if (!list.length && Array.isArray(item?.bounds) && item.bounds.length === 4) {
     const [x0, y0, x1, y1] = item.bounds;
     list.push(rectPolygon(x0, y0, x1, y1));
@@ -178,6 +179,24 @@ function polygonsOf(item) {
     if (leaf) list.push(leaf);
   }
   return list.filter(p => p && Array.isArray(p.outer ?? p));
+}
+
+function itemBoundsOf(item, polys) {
+  if (Array.isArray(item?.bounds) && item.bounds.length === 4 && item.bounds.every(Number.isFinite)) {
+    return item.bounds;
+  }
+  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+  for (const poly of polys || []) {
+    const ring = Array.isArray(poly) ? poly : poly?.outer;
+    for (const p of ring || []) {
+      if (!Array.isArray(p) || p.length < 2) continue;
+      if (p[0] < minX) minX = p[0];
+      if (p[1] < minY) minY = p[1];
+      if (p[0] > maxX) maxX = p[0];
+      if (p[1] > maxY) maxY = p[1];
+    }
+  }
+  return Number.isFinite(minX) ? [minX, minY, maxX, maxY] : null;
 }
 
 // 选中/问题构件加一个包围框。只画框，不改材质语义，避免把「原墙」染成别的颜色造成误读。
@@ -215,6 +234,7 @@ export function populateWhiteModelScene(rootGroup, modelData, options = {}) {
   const materials = createMaterials(data);
   const groups = [];
   const pickables = [];
+  const assetSlots = [];
 
   const selected = opts.selectedId;
   const isSelected = (kind, id) => {
@@ -366,21 +386,77 @@ export function populateWhiteModelScene(rootGroup, modelData, options = {}) {
         }
         if (!(heightMm > 0)) continue;
         const cut = opts.cutWallLow && item.kind === 'cabinet' ? Math.min(heightMm, cutWallMm) : heightMm;
-        for (const polygon of polygonsOf(item)) {
-          place(group, {
-            polygon,
-            baseMm,
-            heightMm: cut,
-            material: materials.furniture,
-            edgeMaterial: materials.edge,
-            name,
-            kind: 'furniture',
-            id
-          });
+        const fallbackGroup = new THREE.Group();
+        fallbackGroup.name = `${name}白模`;
+        group.add(fallbackGroup);
+
+        const hasParts = Array.isArray(item.parts) && item.parts.length > 0;
+        if (hasParts) {
+          for (const piece of item.parts) {
+            const pPolys = polygonsOf(piece);
+            if (!pPolys.length) continue;
+            let pBase = baseMm;
+            let pHeight = 0;
+            if (Number.isFinite(piece.heightMm) && piece.heightMm > 0) {
+              pBase = baseMm + (Number.isFinite(piece.baseMm) ? piece.baseMm : 0);
+              pHeight = piece.heightMm;
+            } else if (Number.isFinite(piece.bottom) && Number.isFinite(piece.top) && piece.top > piece.bottom) {
+              pBase = baseMm + piece.bottom * heightMm;
+              pHeight = (piece.top - piece.bottom) * heightMm;
+            }
+            const clampedTop = Math.min(pBase + pHeight, baseMm + cut);
+            const finalH = clampedTop - pBase;
+            if (!(finalH > 0)) continue;
+            const partMat = piece.finish === 'glass' ? materials.glass : materials.furniture;
+            for (const polygon of pPolys) {
+              place(fallbackGroup, {
+                polygon,
+                baseMm: pBase,
+                heightMm: finalH,
+                material: partMat,
+                edgeMaterial: materials.edge,
+                name: piece.name ? `${name}·${piece.name}` : name,
+                kind: 'furniture',
+                id
+              });
+            }
+          }
+        } else {
+          for (const polygon of polygonsOf(item)) {
+            place(fallbackGroup, {
+              polygon,
+              baseMm,
+              heightMm: cut,
+              material: materials.furniture,
+              edgeMaterial: materials.edge,
+              name,
+              kind: 'furniture',
+              id
+            });
+          }
+        }
+
+        if (typeof item.assetId === 'string' && item.assetId.trim()) {
+          const bounds = itemBoundsOf(item, polygonsOf(item));
+          if (bounds) {
+            assetSlots.push({
+              id,
+              assetId: item.assetId.trim(),
+              label: name,
+              floorGroup: group,
+              fallbackGroup,
+              bounds,
+              baseMm,
+              heightMm: cut,
+              facing: Number.isFinite(item.facing) ? item.facing : null,
+              rotationDeg: Number.isFinite(item.rotationDeg) ? item.rotationDeg : 0,
+              centerMm: centerMm.slice()
+            });
+          }
         }
       }
     }
   }
 
-  return {groups, pickables, materials, levels: resolved};
+  return {groups, pickables, materials, levels: resolved, centerMm, assetSlots};
 }

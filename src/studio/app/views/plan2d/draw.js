@@ -8,7 +8,8 @@ import {
   polylineBounds,
   ringArea
 } from '../../../../domain/geometry.mjs';
-import {underlayPlacement} from '../../../../domain/underlay.mjs';
+import {underlayAffine, underlayPlacement} from '../../../../domain/underlay.mjs';
+import {worldVectorsOf} from '../../../../domain/vectors.mjs';
 import {structureLabel} from '../../core/copy.js';
 import {emptyDesignPayload, normalizeDesignPayload} from '../../../../contracts/design-payload.mjs';
 import {toScreen} from '../../canvas/camera.js';
@@ -32,7 +33,11 @@ export const PLAN_COLORS = {
   wallNew: '#1d6fa5',
   columnFill: '#25313d',
   furniture: '#8a96a3',
+  furnitureVector: '#4a5866',
   furnitureFill: 'rgba(251,250,247,0.86)',
+  furnitureVectorFill: 'rgba(251,250,247,0.45)',
+  furnitureMovedStroke: '#0f766e',
+  furnitureMovedFill: 'rgba(15,118,110,0.08)',
   furnitureNewStroke: '#1d6fa5',
   furnitureNewFill: 'rgba(29,111,165,0.12)',
   glass: '#7fb3c4',
@@ -198,10 +203,23 @@ export function floorBoundsOf(floor) {
     add(win?.a);
     add(win?.b);
   }
+  // 机位锚点：只在没有主体几何，或机位落在主体包围盒合理边距内时纳入，
+  // 避免旧格式或越界机位坐标撑爆 2D 自适应缩放。
+  const geomBox = box ? box.slice() : null;
+  const geomMargin = geomBox
+    ? Math.max(geomBox[2] - geomBox[0], geomBox[3] - geomBox[1], 2000) * 0.5
+    : Infinity;
+  const withinGeom = (p) => {
+    if (!isPoint2(p)) return false;
+    if (!geomBox) return true;
+    return p[0] >= geomBox[0] - geomMargin && p[0] <= geomBox[2] + geomMargin
+      && p[1] >= geomBox[1] - geomMargin && p[1] <= geomBox[3] + geomMargin;
+  };
   for (const cam of floor.cameras || []) {
-    add(cam?.anchor);
-    add(Array.isArray(cam?.position) ? cam.position : null);
-    add(Array.isArray(cam?.target) ? cam.target : null);
+    const pt = isPoint2(cam?.anchor) ? cam.anchor
+      : (isPoint2(cam?.position) ? [cam.position[0], cam.position[1]]
+        : (isPoint2(cam?.target) ? [cam.target[0], cam.target[1]] : null));
+    if (pt && withinGeom(pt)) add(pt);
   }
   return box;
 }
@@ -327,9 +345,21 @@ export function wallVisualStyle(wall = {}) {
   };
 }
 
-export function isNewFurniture(item) {
+export function furnitureOriginOf(item) {
+  if (item?.action === 'move') return 'moved';
+  const hasSource = Array.isArray(item?.sourceHandles) && item.sourceHandles.length > 0;
+  if (item?.provenance === 'import' || item?.provenance === 'ai') return 'original';
+  if (hasSource && item?.action !== 'add') return 'original';
+  if (hasSource && item?.action === 'add' && item?.provenance !== 'design') return 'original';
   const id = String(item?.id ?? '');
-  return id.startsWith('D-') || item?.action === 'add' || item?.provenance === 'design';
+  if (item?.action === 'add' || (!hasSource && (id.startsWith('D-') || item?.provenance === 'design'))) {
+    return 'new';
+  }
+  return 'original';
+}
+
+export function isNewFurniture(item) {
+  return furnitureOriginOf(item) === 'new';
 }
 
 // ---------- 毫米网格与标尺刻度 ----------
@@ -706,15 +736,63 @@ function drawFurniture(ctx, {floor, project}) {
   for (const item of floor?.furniture || []) {
     const polys = polygonListOf(item?.footprint);
     const sources = polys.length ? polys : [rectPolygon(item?.bounds)].filter(Boolean);
-    const isNew = isNewFurniture(item);
+    const origin = furnitureOriginOf(item);
+    const vecs = worldVectorsOf(item);
     ctx.setLineDash([]);
+
+    if (vecs.length) {
+      // 有 CAD 原生矢量：footprint 只做极淡底色与热区背景，不画生硬外框。
+      for (const poly of sources) {
+        if (!polygonPath(ctx, poly, project)) continue;
+        ctx.fillStyle = origin === 'new'
+          ? PLAN_COLORS.furnitureNewFill
+          : origin === 'moved' ? PLAN_COLORS.furnitureMovedFill : PLAN_COLORS.furnitureVectorFill;
+        ctx.fill();
+        if (origin === 'moved') {
+          ctx.strokeStyle = PLAN_COLORS.furnitureMovedStroke;
+          ctx.lineWidth = 0.9;
+          ctx.setLineDash([4, 3]);
+          ctx.stroke();
+          ctx.setLineDash([]);
+        } else if (origin === 'new') {
+          ctx.strokeStyle = 'rgba(29,111,165,0.45)';
+          ctx.lineWidth = 0.9;
+          ctx.stroke();
+        }
+      }
+      ctx.strokeStyle = origin === 'new'
+        ? PLAN_COLORS.furnitureNewStroke
+        : origin === 'moved' ? PLAN_COLORS.furnitureMovedStroke : PLAN_COLORS.furnitureVector;
+      ctx.lineWidth = origin === 'original' ? 1.05 : 1.25;
+      ctx.setLineDash([]);
+      ctx.beginPath();
+      for (const vec of vecs) {
+        const pts = vec.points;
+        if (pts.length < 2) continue;
+        for (let i = 0; i < pts.length; i += 1) {
+          const [sx, sy] = project(pts[i]);
+          if (i === 0) ctx.moveTo(sx, sy);
+          else ctx.lineTo(sx, sy);
+        }
+        if (vec.closed) ctx.closePath();
+      }
+      ctx.stroke();
+      continue;
+    }
+
     for (const poly of sources) {
       if (!polygonPath(ctx, poly, project)) continue;
-      ctx.fillStyle = isNew ? PLAN_COLORS.furnitureNewFill : PLAN_COLORS.furnitureFill;
+      ctx.fillStyle = origin === 'new'
+        ? PLAN_COLORS.furnitureNewFill
+        : origin === 'moved' ? PLAN_COLORS.furnitureMovedFill : PLAN_COLORS.furnitureFill;
       ctx.fill();
-      ctx.strokeStyle = isNew ? PLAN_COLORS.furnitureNewStroke : PLAN_COLORS.furniture;
-      ctx.lineWidth = isNew ? 1.4 : 1;
+      ctx.strokeStyle = origin === 'new'
+        ? PLAN_COLORS.furnitureNewStroke
+        : origin === 'moved' ? PLAN_COLORS.furnitureMovedStroke : PLAN_COLORS.furniture;
+      ctx.lineWidth = origin === 'original' ? 1 : 1.4;
+      if (origin === 'moved') ctx.setLineDash([4, 3]);
       ctx.stroke();
+      ctx.setLineDash([]);
     }
   }
 }
@@ -810,6 +888,31 @@ function drawOpenings(ctx, {floor, project}) {
     if (ring && ringPath(ctx, ring, project)) {
       ctx.fillStyle = PLAN_COLORS.paper;
       ctx.fill();
+    }
+
+    // 推拉门：两段错位扇，沿墙滑移；没有开启端，也不画弧
+    if (!isPoint2(open)) {
+      const len = Math.hypot(closed[0] - hinge[0], closed[1] - hinge[1]);
+      if (len > 0) {
+        const ux = (closed[0] - hinge[0]) / len, uy = (closed[1] - hinge[1]) / len;
+        const nx = -uy, ny = ux;
+        const t = Math.max(len * 0.05, 40);
+        const half = len * 0.56;
+        const at = (sx, off) => [hinge[0] + ux * sx + nx * off, hinge[1] + uy * sx + ny * off];
+        const panels = [[at(0, t / 2), at(half, t / 2)], [at(len - half, -t / 2), at(len, -t / 2)]];
+        ctx.strokeStyle = '#475569';
+        ctx.lineWidth = 1.4;
+        ctx.setLineDash([]);
+        for (const [a, b] of panels) {
+          const [ax, ay] = project(a);
+          const [bx, by] = project(b);
+          ctx.beginPath();
+          ctx.moveTo(ax, ay);
+          ctx.lineTo(bx, by);
+          ctx.stroke();
+        }
+      }
+      continue;
     }
 
     // 门扇实体线
@@ -936,18 +1039,12 @@ export function drawUnderlayLayer(canvas, {view, dpr = 1, image = null, meta = n
   const placement = underlayPlacement(meta, {width, height});
   if (!placement) return false;
 
-  const [c0, c1, , c3] = placement.corners;
-  const sx = rect.width / view.w;
-  const sy = rect.height / view.h;
-  const a = (c1[0] - c0[0]) / width * sx;
-  const b = -(c1[1] - c0[1]) / width * sy;
-  const c = (c3[0] - c0[0]) / height * sx;
-  const d = -(c3[1] - c0[1]) / height * sy;
-  const [ex, ey] = toScreen(c0, view, rect);
+  const m = underlayAffine(placement, {width, height, view, rect});
+  if (!m) return false;
 
   ctx.save();
   ctx.globalAlpha = Number.isFinite(opacity) ? opacity : 0.35;
-  ctx.setTransform(dpr * a, dpr * b, dpr * c, dpr * d, dpr * ex, dpr * ey);
+  ctx.setTransform(dpr * m.a, dpr * m.b, dpr * m.c, dpr * m.d, dpr * m.e, dpr * m.f);
   ctx.drawImage(image, 0, 0);
   ctx.restore();
   return true;

@@ -365,7 +365,7 @@ space trace review --project <project.json> --dataset d1        # 按来源统�
 
 ### 底图（可选）
 
-`cad.raster`（`src/cad/raster.py`）把 PDF / 图片 / **DXF** 栅格化成 `output/cad/underlay.png`，并写 `output/cad/underlay.json`（`mmPerPx`、`origin`、宽高）。PDF 与图片用 PyMuPDF 渲染；DXF 用 ezdxf 取折线自己画（1 像素 = 4mm，y 轴翻转后原点取 DWG 坐标最小值）。画布读这份元数据摆位，可开关、调透明度；比例不准时用两点校准。只渲染不识别——识别交给 AI 提议或人工补画。
+`cad.raster`（`src/cad/raster.py`）把 PDF / 图片 / **DXF** 栅格化成 `output/cad/underlay.png`，并写 `output/cad/underlay.json`（`mmPerPx`、`origin`、宽高）。PDF 与图片用 PyMuPDF 渲染；DXF 用 ezdxf 取折线、尺寸标注与文字自己画（1 像素 = 4mm，y 轴翻转后原点取 DWG 坐标最小值；`DIMENSION` 按自身属性算几何，不展开共享的匿名块）。画布读这份元数据摆位，可开关、调透明度；比例不准时用两点校准。只渲染不识别——识别交给 AI 提议或人工补画。
 
 ### DWG 转 DXF
 

@@ -177,9 +177,11 @@ export function LineageRail({state, project, view, actions}) {
       </div>
 
       <div class="rail-sec">
-        <div class="rail-hd"><span>室内视角与配套图纸</span></div>
+        <div class="rail-hd"><span>{cameras.length > 0 ? '室内视角与配套图纸' : '配套图纸'}</span></div>
 
+        {/* 暂未提供在三维里保存机位的交互，仅在方案已带机位数据时展示室内视角列表
         {cameras.length === 0 && <div class="rail-empty">还没有保存的室内视角，在三维里定好机位即可存为视角。</div>}
+        */}
         {cameras.map(camera => (
           <div
             key={camera.id || camera.label}
@@ -196,7 +198,7 @@ export function LineageRail({state, project, view, actions}) {
           </div>
         ))}
 
-        <div class="nav-gap" />
+        {cameras.length > 0 && <div class="nav-gap" />}
 
         <div
           class={`nav-item ${state.route?.modality === 'sheets' ? 'on' : ''}`}
@@ -216,6 +218,7 @@ export function LineageRail({state, project, view, actions}) {
           <span class="nav-label">🎨 彩色平面图</span>
           <span class={`nav-state ${outputState(colorplanOutput).tone}`}>{outputState(colorplanOutput).text}</span>
         </div>
+        {/* 室内效果图（render.interior）、水电点位图（doc.mep）、定制家具图（doc.furniture）尚未实现，暂先注释减少工作台复杂度
         <div
           class="nav-item"
           role="button"
@@ -233,6 +236,7 @@ export function LineageRail({state, project, view, actions}) {
           <span class="nav-label">🪑 定制家具图</span>
           <span class="nav-state">暂未开放</span>
         </div>
+        */}
 
         {bundleOutput && (
           <div class="nav-note">最近一次交付包：{plainWhen(bundleOutput.at) || '刚刚'} 导出</div>

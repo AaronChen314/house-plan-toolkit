@@ -13,6 +13,8 @@ export const SCHEMA = 'cad-components/v1';
 const PROVENANCE = ['manual', 'ai', 'rule', 'import'];
 // 几何用法提示：只说明「这类构件怎么用几何」，不参与判定，也不枚举构件类型。
 export const GEOMETRY = ['ring', 'open', 'span', 'area'];
+// 空间拓扑角色：仅区分极少数基础拓扑语义，其余项目自定义类别默认走 generic 无损透传。
+export const COMPONENT_ROLES = ['wall', 'column', 'door', 'window', 'generic'];
 
 export function componentsDoc({sourceSha256, kinds = {}, assignments = {}, instances = {}} = {}) {
   return {schema: SCHEMA, source: {sha256: sourceSha256 || null}, kinds, assignments, ...(Object.keys(instances).length ? {instances} : {})};
@@ -46,6 +48,9 @@ export function validateComponents(doc, {entityIds} = {}) {
     }
     if (k?.geometry && !GEOMETRY.includes(k.geometry)) {
       problems.push(`kinds.${key}: geometry 只能是 ${GEOMETRY.join(' / ')}`);
+    }
+    if (k?.role && !COMPONENT_ROLES.includes(k.role)) {
+      problems.push(`kinds.${key}: role 只能是 ${COMPONENT_ROLES.join(' / ')}`);
     }
   }
   const ids = entityIds ? new Set(entityIds) : null;

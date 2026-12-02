@@ -48,7 +48,7 @@ export function traceId(kind, points = [], extra = '') {
 }
 
 // 门：从洞口两端推出铰链点、闭合端与开启端。宽度 = 洞口宽。
-export function doorFromWall({from, to, thicknessMm = 200, hinge = 'left', openDirection = 'in'}) {
+export function doorFromWall({from, to, thicknessMm = 200, hinge = 'left', openDirection = 'in', doorType = 'swing'}) {
   const [x1, y1] = from;
   const [x2, y2] = to;
   const len = Math.hypot(x2 - x1, y2 - y1);
@@ -58,15 +58,21 @@ export function doorFromWall({from, to, thicknessMm = 200, hinge = 'left', openD
   const sign = openDirection === 'out' ? -1 : 1;
   const hingePoint = hinge === 'right' ? [x2, y2] : [x1, y1];
   const closedEnd = hinge === 'right' ? [x1, y1] : [x2, y2];
-  // 法向取 (-uy, ux)，与 wallPolygon 同向，保证门扇不会翻到墙的另一侧。
-  const openEnd = [hingePoint[0] - uy * sign * len, hingePoint[1] + ux * sign * len];
-  return {
+  const base = {
     hinge: hingePoint.map(round),
     closedEnd: closedEnd.map(round),
-    openEnd: openEnd.map(round),
     thicknessMm: Number(thicknessMm),
-    widthMm: round(len)
+    widthMm: round(len),
+    doorType
   };
+  // 推拉门：只沿墙错动半扇，没有 90° 开启端；宽推拉门正是之前甩出 4.8m 长线的那类。
+  if (doorType === 'sliding') {
+    return {...base, openEnd: null, slideMm: [round(ux * len / 2), round(uy * len / 2)]};
+  }
+  // 法向取 (-uy, ux)，与 wallPolygon 同向，保证门扇不会翻到墙的另一侧。
+  const leaf = doorType === 'double' ? len / 2 : len;
+  const openEnd = [hingePoint[0] - uy * sign * leaf, hingePoint[1] + ux * sign * leaf];
+  return {...base, openEnd: openEnd.map(round), ...(doorType === 'double' ? {leafMm: round(leaf)} : {})};
 }
 
 // 窗：沿墙中线拉出的一条带，厚度 = 墙厚。
@@ -213,9 +219,12 @@ export function mergeTrace(model, {floor, items, actor, at = null}) {
       upsert('door', item, id, () => ({
         id,
         kind: 'door',
+        doorType: door.doorType,
         hinge: door.hinge,
         closedEnd: door.closedEnd,
         openEnd: door.openEnd,
+        ...(door.slideMm ? {slideMm: door.slideMm} : {}),
+        ...(door.leafMm ? {leafMm: door.leafMm} : {}),
         heightMm: item.heightMm,
         thicknessMm: item.thicknessMm,
         heightFrom: item.heightFrom || 'estimated'

@@ -2,10 +2,11 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {imageToModel, mergeTrace, doorFromWall, windowFootprint, columnPolygon, traceHandle, traceId, traceSummary} from '../src/domain/tracing.mjs';
 import {applyLength, constrainOrtho, nearestWall, parseLengthMm, pickSnap, snapCandidates, wallCenterline} from '../src/domain/snapping.mjs';
-import {calibrateByTwoPoints, modelToPixel, pixelToModel, underlayPlacement} from '../src/domain/underlay.mjs';
+import {calibrateByTwoPoints, modelToPixel, pixelToModel, underlayAffine, underlayPlacement} from '../src/domain/underlay.mjs';
 import {emptyMarks, markItem, nextMarkId, reopenMark, resolveMark, validateMarks, validateMark} from '../src/contracts/markup.mjs';
 import {clusterUnassigned, countBySource, lowConfidenceItems, markAtPoint, queueItems} from '../src/domain/markup.mjs';
 import {validateTraceItem, traceItem} from '../src/contracts/tracing.mjs';
+import {prepareModel, validateModel} from '../src/domain/model.mjs';
 import {wallPolygon} from '../src/domain/tracing.mjs';
 
 const MODEL = () => ({
@@ -28,6 +29,19 @@ test('标注几何：门、窗、柱与 id 稳定', () => {
   assert.deepEqual(right.hinge, [900, 0]);
   assert.deepEqual(right.openEnd, [900, -900]);
   assert.throws(() => doorFromWall({from: [0, 0], to: [0, 0]}), /重合/);
+
+  // 推拉门：没有 90° 开启端，宽度不再变成一条甩出墙外的扇线（阳台 4800mm 那种）
+  const sliding = doorFromWall({from: [0, 0], to: [4800, 0], doorType: 'sliding'});
+  assert.equal(sliding.doorType, 'sliding');
+  assert.equal(sliding.openEnd, null);
+  assert.deepEqual(sliding.slideMm, [2400, 0]);
+  assert.equal(sliding.widthMm, 4800);
+
+  // 双扇：单扇宽度折半，开启端只到半扇的位置
+  const double = doorFromWall({from: [0, 0], to: [1800, 0], doorType: 'double'});
+  assert.equal(double.doorType, 'double');
+  assert.deepEqual(double.openEnd, [0, 900]);
+  assert.equal(double.leafMm, 900);
 
   assert.deepEqual(windowFootprint({from: [0, 0], to: [1500, 0], thicknessMm: 200}).outer,
     [[0, 100], [1500, 100], [1500, -100], [0, -100]]);
@@ -55,6 +69,27 @@ test('契约：多构件标注项的校验', () => {
   assert.match(ok({kind: 'column', polygon: [[0, 0], [1, 0], [0, 1]]}).join(), /截面太小/);
   assert.match(ok({kind: 'remove'}).join(), /删除需要 handle|删除要写原因/);
   assert.deepEqual(ok({kind: 'wall', from: [0, 0], to: [1000, 0], thicknessMm: 200, replaceHandle: 'TR-1'}), []);
+});
+
+test('推拉门：契约、合模与模型校验都不再生成 90° 开启端', () => {
+  const item = traceItem({kind: 'door', doorType: 'sliding', from: [0, 0], to: [4800, 0], thicknessMm: 200, heightMm: 2100});
+  assert.equal(item.doorType, 'sliding');
+  assert.equal('hinge' in item, false, '推拉门不写铰链');
+  assert.deepEqual(validateTraceItem(item), []);
+
+  // 平开仍按旧规则校验铰链与开向（traceItem 会把非法值归一，这里直接验校验器）
+  assert.match(validateTraceItem({kind: 'door', doorType: 'swing', from: [0, 0], to: [900, 0], thicknessMm: 200, heightMm: 2100, hinge: 'x', openDirection: 'in'}).join(), /铰链/);
+
+  const merged = mergeTrace(MODEL(), {floor: 'ground', items: [item], actor: 'aaron'});
+  const door = merged.model.floors[0].doors[0];
+  assert.equal(door.doorType, 'sliding');
+  assert.equal(door.openEnd, null);
+  assert.deepEqual(door.slideMm, [2400, 0]);
+  assert.deepEqual(validateModel(prepareModel(merged.model)).issues.filter(i => i.severity === 'error'), []);
+
+  const swing = mergeTrace(MODEL(), {floor: 'ground', items: [traceItem({kind: 'door', from: [0, 0], to: [900, 0], thicknessMm: 200, heightMm: 2100})], actor: 'aaron'});
+  assert.equal(swing.model.floors[0].doors[0].doorType, 'swing');
+  assert.deepEqual(swing.model.floors[0].doors[0].openEnd, [0, 900]);
 });
 
 test('合并：多构件、幂等覆盖、替换、删除、判无效', () => {
@@ -183,6 +218,18 @@ test('底图：比例、定位校准与像素往返', () => {
   assert.deepEqual(placement.corners[0], [1000, 2000], '图片左上角 = origin');
   assert.deepEqual(placement.corners[2], [3000, 4000]);
   assert.equal(placement.widthMm, 2000);
+
+  // 贴图仿射：图片的 y 轴必须映射成屏幕 +y，否则底图上下镜像（曾经两处都手写负号）。
+  const view = {x: 0, y: 0, w: 4000, h: 3000};
+  const rect = {width: 4000, height: 3000};
+  const affine = underlayAffine(placement, {width: 200, height: 200, view, rect});
+  assert.ok(affine.d > 0, 'd 必须为正，否则底图上下镜像');
+  assert.ok(Math.abs(affine.a - 10) < 1e-9 && Math.abs(affine.b) < 1e-9, '图片 x 轴 → 屏幕 +x（10mm/像素，1:1 视口）');
+  assert.ok(Math.abs(affine.d - 10) < 1e-9 && Math.abs(affine.c) < 1e-9, '图片 y 轴 → 屏幕 +y');
+  assert.ok(affine.a * affine.d - affine.b * affine.c > 0, '行列式为正：只有缩放，没有镜像');
+  const rot90 = underlayAffine(underlayPlacement({...ul, rotationDeg: 90}, {width: 200, height: 200}),
+    {width: 200, height: 200, view, rect});
+  assert.ok(rot90.a * rot90.d - rot90.b * rot90.c > 0, '旋转 90 也不能变成镜像');
 });
 
 test('标记：id 递增、状态机、解决必须写依据', () => {

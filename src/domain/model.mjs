@@ -27,8 +27,20 @@ export function prepareModel(input) {
       if (it.footprint && Array.isArray(it.footprint)) it.bounds ??= boundsOf(it.footprint);
     }
   }
-  const bounds = boundsOf(data.floors.flatMap(f => [...f.slab, ...f.outdoor]));
-  data.view.centerMm ??= [(bounds[0] + bounds[2]) / 2, (bounds[1] + bounds[3]) / 2];
+  let bounds = boundsOf(data.floors.flatMap(f => [...f.slab, ...f.outdoor]));
+  if (!bounds.every(Number.isFinite)) {
+    const fallbackPolys = data.floors.flatMap(f => [
+      ...(f.walls || []).map(w => w?.polygon || w),
+      ...(f.columns || []).map(c => c?.polygon || c),
+      ...(f.furniture || []).flatMap(it => it?.footprint || [])
+    ]).filter(p => p && Array.isArray(p.outer));
+    bounds = boundsOf(fallbackPolys);
+  }
+  if (bounds.every(Number.isFinite)) {
+    data.view.centerMm ??= [(bounds[0] + bounds[2]) / 2, (bounds[1] + bounds[3]) / 2];
+  } else {
+    data.view.centerMm ??= [0, 0];
+  }
   return data;
 }
 
@@ -137,13 +149,22 @@ export function validateModel(data) {
         if (!(it.headMm > it.sillMm && it.sillMm >= 0)) issue('error', 'window-height', id, 'Head must be above sill');
         polyCheck(it.footprint, id);
       } else if (it.kind === 'door') {
-        for (const key of ['hinge', 'closedEnd', 'openEnd']) {
+        const doorType = it.doorType || 'swing';
+        // 推拉门没有开启端；平开/双扇必须有，否则门扇与净空检查都无从谈起。
+        const keys = doorType === 'sliding' ? ['hinge', 'closedEnd'] : ['hinge', 'closedEnd', 'openEnd'];
+        for (const key of keys) {
           if (!Array.isArray(it[key]) || it[key].length !== 2 || it[key].some(v => !Number.isFinite(v))) issue('error', 'door-geometry', id, 'Missing ' + key);
+        }
+        if (doorType === 'sliding' && (!Array.isArray(it.slideMm) || it.slideMm.length !== 2 || it.slideMm.some(v => !Number.isFinite(v)))) {
+          issue('error', 'door-geometry', id, 'Sliding door requires slideMm');
         }
         if (!(it.heightMm > 0 && it.thicknessMm > 0)) issue('error', 'door-height', id, 'Positive door height/thickness required');
       } else {
         for (const p of it.footprint || []) polyCheck(p, id);
         if (!it.footprint?.length) issue('error', 'furniture-footprint', id, 'Footprint required');
+        if (it.baseMm !== undefined && (!Number.isFinite(it.baseMm) || it.baseMm < 0)) {
+          issue('error', 'furniture-base', id, 'baseMm must be a non-negative number');
+        }
         if (it.cabinetRole !== 'full' && !Number.isFinite(it.heightMm)) issue('error', 'unknown-height', id, 'Supply an explicit height or preview assumption');
       }
       if (l) {

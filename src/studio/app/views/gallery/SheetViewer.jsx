@@ -75,7 +75,10 @@ export function SheetViewer(props) {
   const [loading, setLoading] = useState(false);
   const [hiddenLayers, setHiddenLayers] = useState(() => new Set());
   const [running, setRunning] = useState('');
+  const [zoom, setZoom] = useState(1);
+  const [viewOverride, setViewOverride] = useState(null);
   const hostRef = useRef(null);
+  const origViewBoxRef = useRef(null);
 
   useEffect(() => {
     if (!list.length) return;
@@ -101,6 +104,9 @@ export function SheetViewer(props) {
       .then((text) => {
         if (cancelled) return;
         setSvg(sanitizeSvg(text));
+        setZoom(1);
+        setViewOverride(null);
+        origViewBoxRef.current = null;
       })
       .catch((err) => {
         if (cancelled) return;
@@ -116,7 +122,7 @@ export function SheetViewer(props) {
     };
   }, [projectPath, activeFile]);
 
-  // 图层开关：直接改注入 SVG 里 <g data-layer> 的可见性，不重新出图。
+  // 图层开关 + 建筑主体适配 viewBox：直接操作注入 SVG，不重新出图。
   useEffect(() => {
     const host = hostRef.current;
     if (!host) return;
@@ -124,7 +130,53 @@ export function SheetViewer(props) {
       const id = group.getAttribute('data-layer');
       group.style.display = hiddenLayers.has(id) ? 'none' : '';
     }
-  }, [svg, hiddenLayers]);
+    const svgEl = host.querySelector('svg');
+    if (svgEl) {
+      if (!origViewBoxRef.current) origViewBoxRef.current = svgEl.getAttribute('viewBox') || '';
+      if (viewOverride) svgEl.setAttribute('viewBox', viewOverride);
+      else if (origViewBoxRef.current) svgEl.setAttribute('viewBox', origViewBoxRef.current);
+      svgEl.style.width = `${Math.round(zoom * 100)}%`;
+      svgEl.style.height = `${Math.round(zoom * 100)}%`;
+      svgEl.style.maxWidth = 'none';
+      svgEl.style.maxHeight = 'none';
+    }
+  }, [svg, hiddenLayers, zoom, viewOverride]);
+
+  const fitBuilding = () => {
+    const svgEl = hostRef.current?.querySelector('svg');
+    if (!svgEl) return;
+    const targets = svgEl.querySelectorAll('[data-layer="wall-existing"], [data-layer="wall-demolish"], [data-layer="wall-new"], [data-layer="walls"], [data-layer="slab"], [data-layer="furniture"]');
+    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+    for (const el of targets) {
+      if (typeof el.getBBox !== 'function') continue;
+      try {
+        const b = el.getBBox();
+        if (!(b.width > 0 || b.height > 0)) continue;
+        minX = Math.min(minX, b.x);
+        minY = Math.min(minY, b.y);
+        maxX = Math.max(maxX, b.x + b.width);
+        maxY = Math.max(maxY, b.y + b.height);
+      } catch {}
+    }
+    if (!Number.isFinite(minX)) return;
+    const w = maxX - minX;
+    const h = maxY - minY;
+    const pad = Math.max(w, h) * 0.08;
+    setViewOverride(`${(minX - pad).toFixed(2)} ${(minY - pad).toFixed(2)} ${(w + pad * 2).toFixed(2)} ${(h + pad * 2).toFixed(2)}`);
+    setZoom(1);
+  };
+
+  const resetView = () => {
+    setViewOverride(null);
+    setZoom(1);
+  };
+
+  const onWheel = (event) => {
+    if (!svg) return;
+    event.preventDefault();
+    const factor = event.deltaY > 0 ? 0.88 : 1.14;
+    setZoom(z => Math.max(0.5, Math.min(6, Math.round(z * factor * 100) / 100)));
+  };
 
   const generate = async () => {
     if (running) return;
@@ -172,8 +224,16 @@ export function SheetViewer(props) {
             >{sheet.title}</button>
           ))}
         </div>
+        {svg && (
+          <div style={{display: 'inline-flex', gap: '4px', alignItems: 'center', marginLeft: 'auto'}}>
+            <button type="button" onClick={() => setZoom(z => Math.max(0.5, Math.round((z - 0.25) * 100) / 100))} style={toolPill(false)} title="缩小">−</button>
+            <button type="button" onClick={resetView} style={toolPill(false)} title="恢复整页">{Math.round(zoom * 100)}%</button>
+            <button type="button" onClick={() => setZoom(z => Math.min(6, Math.round((z + 0.25) * 100) / 100))} style={toolPill(false)} title="放大">+</button>
+            <button type="button" onClick={fitBuilding} style={toolPill(Boolean(viewOverride))} title="聚焦建筑主体，去掉图框大留白">适配建筑主体</button>
+          </div>
+        )}
         {activeFile && (
-          <a href={projectPath ? fileUrl(projectPath, activeFile) : '#'} target="_blank" rel="noreferrer" style={{marginLeft: 'auto', fontSize: '12px', color: '#2f6d9e'}}>新窗口打开原图</a>
+          <a href={projectPath ? fileUrl(projectPath, activeFile) : '#'} target="_blank" rel="noreferrer" style={{marginLeft: svg ? '6px' : 'auto', fontSize: '12px', color: '#2f6d9e'}}>新窗口打开原图</a>
         )}
       </div>
 
@@ -217,7 +277,7 @@ export function SheetViewer(props) {
         </div>
       )}
 
-      <div style={{flex: 1, minHeight: 0, position: 'relative', overflow: 'auto', background: '#f7f9fa'}}>
+      <div style={{flex: 1, minHeight: 0, position: 'relative', overflow: 'auto', background: '#f7f9fa'}} onWheel={onWheel}>
         {svg && (
           <div ref={hostRef} class="sheet-canvas" style={{width: '100%', height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center'}} dangerouslySetInnerHTML={{__html: svg}} />
         )}
@@ -259,5 +319,15 @@ const ctaStyle = {
   cursor: 'pointer',
   marginLeft: '8px'
 };
+
+const toolPill = (active) => ({
+  border: `1px solid ${active ? '#2f8fd8' : '#cfd6db'}`,
+  background: active ? '#e8f4fd' : '#fff',
+  color: '#243039',
+  borderRadius: '999px',
+  padding: '2px 9px',
+  fontSize: '11.5px',
+  cursor: 'pointer'
+});
 
 export default SheetViewer;

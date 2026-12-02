@@ -9,6 +9,57 @@ const S = (p) => [p[0], p[1]];
 const ringPoints = (ring = []) => ring.map(p => S(p).join(',')).join(' ');
 
 const COLORS = {wall: '#3f4a44', column: '#75857b', door: '#b06a3f', window: '#4b8b99'};
+const isPt = (p) => Array.isArray(p) && p.length === 2 && p.every(Number.isFinite);
+
+// 门的画法：平开画扇线 + 虚线开启弧；推拉画两段错位扇；双扇画两扇。
+// 返回 {leafs, arc, hit}，不给 hit 就会点不到门（曾经用两条细线，几乎无法命中）。
+function doorMarks(d, sw, hitW) {
+  const hinge = d.hinge, closed = d.closedEnd;
+  if (!isPt(hinge) || !isPt(closed)) return null;
+  const w = Math.hypot(closed[0] - hinge[0], closed[1] - hinge[1]);
+  if (!(w > 0)) return null;
+  const ux = (closed[0] - hinge[0]) / w, uy = (closed[1] - hinge[1]) / w;
+  const nx = -uy, ny = ux;
+  const band = Math.max(hitW, w * 0.3);
+  const hit = <line x1={hinge[0]} y1={hinge[1]} x2={closed[0]} y2={closed[1]} stroke="transparent" stroke-width={band} />;
+
+  if (d.doorType === 'sliding' || !isPt(d.openEnd)) {
+    const t = Math.max(w * 0.05, sw * 1.6);
+    const half = w * 0.56;
+    const at = (sx, off) => [hinge[0] + ux * sx + nx * off, hinge[1] + uy * sx + ny * off];
+    const a1 = at(0, t / 2), a2 = at(half, t / 2);
+    const b1 = at(w - half, -t / 2), b2 = at(w, -t / 2);
+    return {
+      hit,
+      arc: null,
+      leafs: [
+        <line x1={a1[0]} y1={a1[1]} x2={a2[0]} y2={a2[1]} stroke={COLORS.door} stroke-width={sw * 1.2} />,
+        <line x1={b1[0]} y1={b1[1]} x2={b2[0]} y2={b2[1]} stroke={COLORS.door} stroke-width={sw * 1.2} />
+      ]
+    };
+  }
+
+  const open = d.openEnd;
+  const leaf = Math.hypot(open[0] - hinge[0], open[1] - hinge[1]) || w;
+  const cross = (closed[0] - hinge[0]) * (open[1] - hinge[1]) - (closed[1] - hinge[1]) * (open[0] - hinge[0]);
+  const sweep = cross > 0 ? 1 : 0;
+  const side = cross > 0 ? 1 : -1;
+  const arc = `M ${closed[0]} ${closed[1]} A ${leaf} ${leaf} 0 0 ${sweep} ${open[0]} ${open[1]}`;
+  const hitSector = <path d={`M ${hinge[0]} ${hinge[1]} L ${closed[0]} ${closed[1]} A ${leaf} ${leaf} 0 0 ${sweep} ${open[0]} ${open[1]} Z`}
+    fill="transparent" stroke="none" />;
+  const leafs = [
+    <line x1={hinge[0]} y1={hinge[1]} x2={open[0]} y2={open[1]} stroke={COLORS.door} stroke-width={sw * 1.4} />,
+    <line x1={hinge[0]} y1={hinge[1]} x2={closed[0]} y2={closed[1]} stroke={COLORS.door} stroke-width={sw * 1.8} />
+  ];
+  let arc2 = null;
+  if (d.doorType === 'double') {
+    const open2 = [closed[0] + nx * leaf * side, closed[1] + ny * leaf * side];
+    const from2 = [closed[0] - ux * leaf, closed[1] - uy * leaf];
+    leafs.push(<line x1={closed[0]} y1={closed[1]} x2={open2[0]} y2={open2[1]} stroke={COLORS.door} stroke-width={sw * 1.4} />);
+    arc2 = `M ${from2[0]} ${from2[1]} A ${leaf} ${leaf} 0 0 ${sweep} ${open2[0]} ${open2[1]}`;
+  }
+  return {hit: [hit, hitSector], leafs, arc, arc2};
+}
 const provenanceDash = (p, sw) => (p === 'ai' ? `${sw * 4} ${sw * 3}` : p === 'cadvec' ? `${sw * 2} ${sw * 2}` : undefined);
 
 function modelShapes(model, floorId) {
@@ -17,7 +68,7 @@ function modelShapes(model, floorId) {
   return {
     walls: (floor.walls || []).filter(w => w.polygon?.outer).map(w => ({id: w.handle || w.id, ring: w.polygon.outer, provenance: w.provenance, confidence: w.confidence})),
     columns: (floor.columns || []).filter(c => c.polygon?.outer).map(c => ({id: c.handle || c.id, ring: c.polygon.outer, provenance: c.provenance})),
-    doors: (floor.doors || []).map(d => ({id: d.id, hinge: d.hinge, closedEnd: d.closedEnd, openEnd: d.openEnd, provenance: d.provenance, confidence: d.confidence})),
+    doors: (floor.doors || []).map(d => ({id: d.id, doorType: d.doorType, hinge: d.hinge, closedEnd: d.closedEnd, openEnd: d.openEnd, slideMm: d.slideMm, provenance: d.provenance, confidence: d.confidence})),
     windows: (floor.windowOpenings || []).filter(w => w.footprint?.outer).map(w => ({id: w.id, ring: w.footprint.outer, provenance: w.provenance, confidence: w.confidence}))
   };
 }
@@ -43,13 +94,13 @@ export function Overlay({
       {layers?.model && (
         <g class="model-layer">
           {shapes.columns.map(c => (
-            <polygon key={c.id} points={ringPoints(c.ring)} fill={COLORS.column} fill-opacity="0.18"
+            <polygon key={c.id} data-testid={`model-column-${c.id}`} points={ringPoints(c.ring)} fill={COLORS.column} fill-opacity="0.18"
               stroke={COLORS.column} stroke-width={sw} stroke-dasharray={provenanceDash(c.provenance, sw)}
               onPointerDown={e => pick(() => onPickModel?.({type: 'model', id: c.id, kind: 'column'}))(e)} />
           ))}
           {shapes.walls.map(w => (
             <g key={w.id}>
-              <polygon points={ringPoints(w.ring)} fill={COLORS.wall} fill-opacity="0.16"
+              <polygon data-testid={`model-wall-${w.id}`} points={ringPoints(w.ring)} fill={COLORS.wall} fill-opacity="0.16"
                 stroke={COLORS.wall} stroke-width={isSel('model', w.id) ? sw * 2.4 : sw}
                 stroke-dasharray={provenanceDash(w.provenance, sw)}
                 onPointerDown={e => pick(() => onPickModel?.({type: 'model', id: w.id, kind: 'wall'}))(e)} />
@@ -59,17 +110,23 @@ export function Overlay({
             </g>
           ))}
           {shapes.windows.map(w => (
-            <polygon key={w.id} points={ringPoints(w.ring)} fill={COLORS.window} fill-opacity="0.25"
+            <polygon key={w.id} data-testid={`model-window-${w.id}`} points={ringPoints(w.ring)} fill={COLORS.window} fill-opacity="0.25"
               stroke={COLORS.window} stroke-width={sw} stroke-dasharray={provenanceDash(w.provenance, sw)}
               onPointerDown={e => pick(() => onPickModel?.({type: 'model', id: w.id, kind: 'window'}))(e)} />
           ))}
-          {shapes.doors.map(d => (
-            <g key={d.id}
-              onPointerDown={e => pick(() => onPickModel?.({type: 'model', id: d.id, kind: 'door'}))(e)}>
-              <line x1={d.hinge[0]} y1={d.hinge[1]} x2={d.closedEnd[0]} y2={d.closedEnd[1]} stroke={COLORS.door} stroke-width={sw * 1.6} />
-              <line x1={d.hinge[0]} y1={d.hinge[1]} x2={d.openEnd[0]} y2={d.openEnd[1]} stroke={COLORS.door} stroke-width={sw} />
-            </g>
-          ))}
+          {shapes.doors.map(d => {
+            const m = doorMarks(d, sw, Math.max(view.w / 150, sw * 7));
+            if (!m) return null;
+            return (
+              <g key={d.id} data-testid={`model-door-${d.id}`} style="cursor:pointer"
+                onPointerDown={e => pick(() => onPickModel?.({type: 'model', id: d.id, kind: 'door'}))(e)}>
+                {m.hit}
+                {m.leafs}
+                {m.arc && <path d={m.arc} fill="none" stroke={COLORS.door} stroke-opacity="0.55" stroke-width={sw} stroke-dasharray={`${sw * 2} ${sw * 2}`} pointer-events="none" />}
+                {m.arc2 && <path d={m.arc2} fill="none" stroke={COLORS.door} stroke-opacity="0.55" stroke-width={sw} stroke-dasharray={`${sw * 2} ${sw * 2}`} pointer-events="none" />}
+              </g>
+            );
+          })}
         </g>
       )}
 
@@ -115,10 +172,16 @@ export function Overlay({
               return (
                 <g key={d.id} onPointerDown={e => pick(() => onPickDraft?.(d))(e)} style="cursor:pointer">
                   {ring && <polygon points={ringPoints(ring)} fill="#0e7490" fill-opacity="0.2" stroke="#0e7490" stroke-width={sw} />}
-                  {geometry && <>
-                    <line x1={geometry.hinge[0]} y1={geometry.hinge[1]} x2={geometry.closedEnd[0]} y2={geometry.closedEnd[1]} stroke="#b06a3f" stroke-width={sw * 1.6} />
-                    <line x1={geometry.hinge[0]} y1={geometry.hinge[1]} x2={geometry.openEnd[0]} y2={geometry.openEnd[1]} stroke="#b06a3f" stroke-width={sw} stroke-dasharray={`${sw * 2} ${sw * 2}`} />
-                  </>}
+                  {geometry && (() => {
+                    const m = doorMarks({...geometry, doorType: d.doorType || 'swing'}, sw, Math.max(view.w / 150, sw * 7));
+                    if (!m) return null;
+                    return <>
+                      {m.hit}
+                      {m.leafs.map((el, i) => <g key={i} stroke-dasharray={`${sw * 2} ${sw * 2}`}>{el}</g>)}
+                      {m.arc && <path d={m.arc} fill="none" stroke="#b06a3f" stroke-opacity="0.5" stroke-width={sw} stroke-dasharray={`${sw * 2} ${sw * 2}`} pointer-events="none" />}
+                      {m.arc2 && <path d={m.arc2} fill="none" stroke="#b06a3f" stroke-opacity="0.5" stroke-width={sw} stroke-dasharray={`${sw * 2} ${sw * 2}`} pointer-events="none" />}
+                    </>;
+                  })()}
                   <Endpoints draft={d} sw={sw} handleR={handleR} isSel={isSel('draft', d.id)} onHandleDown={onHandleDown} />
                 </g>
               );

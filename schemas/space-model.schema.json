@@ -368,6 +368,102 @@
         },
         "facing": {
           "type": "number"
+        },
+        "transform": {
+          "type": "object",
+          "properties": {
+            "x": {
+              "type": "number"
+            },
+            "y": {
+              "type": "number"
+            },
+            "rotationDeg": {
+              "type": "number"
+            }
+          }
+        },
+        "vectors": {
+          "type": "array",
+          "description": "相对实例锚点的局部 CAD 原生矢量图元（无损图面表现层）",
+          "items": {
+            "oneOf": [
+              {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/point"
+                },
+                "minItems": 2
+              },
+              {
+                "type": "object",
+                "required": [
+                  "points"
+                ],
+                "properties": {
+                  "points": {
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/$defs/point"
+                    },
+                    "minItems": 2
+                  },
+                  "closed": {
+                    "type": "boolean"
+                  },
+                  "type": {
+                    "type": "string"
+                  },
+                  "role": {
+                    "type": "string"
+                  }
+                }
+              }
+            ]
+          }
+        },
+        "parts": {
+          "type": "array",
+          "description": "多部件三维白模体块（可选）",
+          "items": {
+            "type": "object",
+            "required": [
+              "footprint"
+            ],
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "footprint": {
+                "oneOf": [
+                  {
+                    "$ref": "#/$defs/polygon"
+                  },
+                  {
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/$defs/polygon"
+                    }
+                  }
+                ]
+              },
+              "baseMm": {
+                "type": "number"
+              },
+              "heightMm": {
+                "type": "number"
+              },
+              "bottom": {
+                "type": "number"
+              },
+              "top": {
+                "type": "number"
+              },
+              "finish": {
+                "type": "string"
+              }
+            }
+          }
         }
       },
       "allOf": [
@@ -403,7 +499,6 @@
         "kind",
         "hinge",
         "closedEnd",
-        "openEnd",
         "heightMm",
         "thicknessMm"
       ],
@@ -441,11 +536,53 @@
           "$ref": "#/$defs/point"
         },
         "openEnd": {
-          "$ref": "#/$defs/point"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/point"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "平开/双扇门的开启端；推拉门为 null"
         },
         "thicknessMm": {
           "type": "number",
           "exclusiveMinimum": 0
+        },
+        "doorType": {
+          "enum": [
+            "swing",
+            "sliding",
+            "double"
+          ],
+          "description": "门型；缺省按 swing 处理"
+        },
+        "slideMm": {
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 2,
+          "items": {
+            "type": "number"
+          },
+          "description": "推拉门的单扇滑移向量（毫米）"
+        },
+        "leafMm": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "description": "双扇门单扇宽度"
+        },
+        "doorRole": {
+          "enum": [
+            "entry",
+            "room",
+            "bath",
+            "shower",
+            "closet",
+            "sliding",
+            "panel"
+          ],
+          "description": "门洞功能角色，用于净宽校验分档"
         }
       }
     },

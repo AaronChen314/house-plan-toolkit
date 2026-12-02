@@ -29,6 +29,16 @@ fs.writeFileSync(path.join(dir, 'data/cad/components.json'), JSON.stringify({
   assignments: {E1: {kind: 'wall', provenance: 'manual', basis: '双线墙'}}
 }, null, 2));
 await runCapability({project: projectFile, capability: 'dataset.build', params: {source: 'output/cad/source.json', id: 'd1', confirm: true}});
+await runCapability({
+  project: projectFile, capability: 'annotation.trace',
+  params: {
+    dataset: 'd1', actor: 'checker', basis: '底图',
+    items: [
+      {kind: 'wall', from: [0, 1200], to: [4000, 1200], thicknessMm: 200},
+      {kind: 'door', from: [1200, 1200], to: [2100, 1200], hinge: 'left', openDirection: 'in', thicknessMm: 200, heightMm: 2100}
+    ]
+  }
+});
 
 const {startStudio} = await import('../server/studio.mjs');
 const server = await startStudio({project: projectFile, port: 0});
@@ -72,8 +82,8 @@ try {
   await page.waitForFunction(() => /标注已合并|新增/.test(document.querySelector('[data-testid="canvas-message"]')?.textContent || ''), {timeout: 15000});
   const store = openStore(projectFile);
   const model = store.readJson('data/datasets/d1/model.json');
-  assert.equal((model.floors[0].walls || []).length, 1, '保存后模型里应有 1 面墙');
-  const traced = model.floors[0].walls[0];
+  assert.ok((model.floors[0].walls || []).length >= 2, '保存后模型里应有新画的墙');
+  const traced = model.floors[0].walls[model.floors[0].walls.length - 1];
   assert.equal(traced.provenance, 'manual');
   assert.equal(traced.tracedBy, 'checker');
   const width = Math.hypot(
@@ -87,6 +97,28 @@ try {
 
   // 清单在保存后刷新（E3 仍在）
   await page.waitForFunction(() => /未标注 [1-9]/.test(document.querySelector('[data-testid="queue-panel"]')?.textContent || ''), {timeout: 10000});
+
+  // 门：必须有开启弧 + 透明点击热区，且点得中（之前只有两条细线，点了会穿透到 CAD 图元）
+  const doorId = model.floors[0].doors?.[0]?.id;
+  assert.ok(doorId, '模型里应有门');
+  const doorEl = await page.$(`[data-testid="model-door-${doorId}"]`);
+  assert.ok(doorEl, '画布上找不到门');
+  const doorParts = await page.evaluate((sel) => {
+    const g = document.querySelector(sel);
+    return {
+      arcs: g.querySelectorAll('path').length,
+      hit: [...g.querySelectorAll('line,path')].some(el => el.getAttribute('stroke') === 'transparent' && Number(el.getAttribute('stroke-width')) > 20)
+    };
+  }, `[data-testid="model-door-${doorId}"]`);
+  assert.ok(doorParts.arcs >= 1, '门没有画开启弧');
+  assert.ok(doorParts.hit, '门没有透明点击热区');
+  await page.keyboard.press('Escape');   // 保存后工具还停在“画墙”，先回到选择工具
+  await page.evaluate(() => document.activeElement?.blur());
+  const dbb = await doorEl.boundingBox();
+  await page.mouse.click(dbb.x + dbb.width / 2, dbb.y + dbb.height / 2);
+  await page.waitForSelector('[data-testid="model-props"]', {timeout: 5000});
+  const propText = await page.evaluate(() => document.querySelector('[data-testid="model-props"]')?.textContent || '');
+  assert.match(propText, /判为无效|删除/, '选中门后没有出现可执行按钮');
 
   assert.deepEqual(errors, []);
   await page.screenshot({path: path.join(dir, 'canvas.png')});

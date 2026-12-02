@@ -4,6 +4,7 @@
 // 无时间戳、无随机数、不用本地化格式：同一份模型任意次调用字节相同。
 // 彩平不画尺寸线（尺寸归施工图），空间关系统一用图例表达，图层顺序固定。
 import {ringArea} from './geometry.mjs';
+import {worldVectorsOf} from './vectors.mjs';
 
 export const COLORMAP_LAYERS = [
   {id: 'slab', name: '地面填充'},
@@ -214,6 +215,14 @@ function pathMarkup(rings) {
   return `<path d="${rings.map(ringPath).join(' ')}"/>`;
 }
 
+function polylinePath(points, closed = false) {
+  return `${points.map(([x, y], i) => `${i ? 'L' : 'M'}${num(x)} ${num(y)}`).join(' ')}${closed ? ' Z' : ''}`;
+}
+
+function vectorMarkup(vec, strokeWidth) {
+  return `<path d="${polylinePath(vec.points, vec.closed)}" fill="none" stroke-width="${num(strokeWidth)}"/>`;
+}
+
 function lineMarkup(a, b) {
   return `<line x1="${num(a[0])}" y1="${num(a[1])}" x2="${num(b[0])}" y2="${num(b[1])}"/>`;
 }
@@ -402,16 +411,28 @@ export function buildColorplan(modelData, {floor, scale = 100, title, theme} = {
       }
     }
 
-    // 4. 家具：footprint 填色 + 构件标签（标签来自模型，没有就退回 id）。
+    // 4. 家具：带 CAD 原生矢量时优先画矢量细节（footprint 做淡底），否则退回 footprint 填色。
     for (const item of (Array.isArray(f.furniture) ? f.furniture : [])) {
       if (!item || typeof item !== 'object') continue;
       const polys = polygonList(item.footprint);
-      if (!polys.length) continue;
-      content.furniture.push(...polys.map(poly => pathMarkup([poly.outer, ...poly.holes])));
-      for (const poly of polys) addRings(poly);
+      const vecs = worldVectorsOf(item);
+      if (!polys.length && !vecs.length) continue;
+      if (vecs.length) {
+        for (const poly of polys) {
+          content.furniture.push(`<path d="${[poly.outer, ...poly.holes].map(ringPath).join(' ')}" fill-opacity="0.45" stroke="none"/>`);
+          addRings(poly);
+        }
+        for (const vec of vecs) {
+          content.furniture.push(vectorMarkup(vec, stroke.furniture * 0.9));
+          if (!polys.length) rings.push(vec.points);
+        }
+      } else {
+        content.furniture.push(...polys.map(poly => pathMarkup([poly.outer, ...poly.holes])));
+        for (const poly of polys) addRings(poly);
+      }
       furnitureCount += 1;
       const label = [item.label, item.name, item.id].find(v => typeof v === 'string' && v.trim());
-      if (label) {
+      if (label && polys.length) {
         const [cx, cy] = centroidOf(polys[0].outer);
         content.text.push(textMarkup({x: cx, y: cy + font.label * 0.35, size: font.label, text: label.trim(), color: colors.text, anchor: 'middle'}));
       }

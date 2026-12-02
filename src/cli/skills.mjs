@@ -206,7 +206,12 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     r.warnings.forEach(w => console.warn('  警告：' + w));
     process.exitCode = r.ok ? 0 : 1;
   } else if (action === 'sync') {
-    const r = syncSkills({project: opt('--project') || '.', target: opt('--target')});
+    // 其他命令的 --project 都是 project.json 文件路径；这里只有一处拼目录，
+    // 统一在入口做兼容，避免“传文件报 ENOTDIR、传目录才对”的分叉。
+    const projectArg = opt('--project') || '.';
+    const resolved = path.resolve(projectArg);
+    const project = fs.existsSync(resolved) && fs.statSync(resolved).isFile() ? path.dirname(resolved) : projectArg;
+    const r = syncSkills({project, target: opt('--target')});
     console.log(`已同步 ${r.skills.length} 个技能到 ${r.dest}（v${r.version}）`);
   } else {
     console.error('用法：space skills build|check|sync --project <dir> [--target .agents/skills]|list');

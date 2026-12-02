@@ -128,6 +128,7 @@ export function DesignMode({
         <div class="stage-bar-right">
           {(modality === 'plan2d' || modality === 'split') && (
             <Fragment>
+              {/* 过道流线图层尚未在 2D 平面中实现绘制，暂先注释掉避免无效开关
               <button
                 type="button"
                 class={`chip-ctrl ${layers?.clearance ? 'on' : ''}`}
@@ -135,6 +136,7 @@ export function DesignMode({
               >
                 过道流线
               </button>
+              */}
               <button
                 type="button"
                 class={`chip-ctrl ${layers?.cameras ? 'on' : ''}`}
@@ -145,6 +147,7 @@ export function DesignMode({
             </Fragment>
           )}
 
+          {/* 3D 剖低 / 分层 / 已拆虚影按钮与 Stage3DView 内部工具栏重复且会被内部状态覆盖，统一由 Stage3DView 自身工具栏控制
           {(modality === 'stage3d' || modality === 'split') && (
             <Fragment>
               <button
@@ -170,6 +173,7 @@ export function DesignMode({
               </button>
             </Fragment>
           )}
+          */}
 
           {modality === 'sheets' && (
             <Fragment>
@@ -187,6 +191,7 @@ export function DesignMode({
               >
                 彩色平面图
               </button>
+              {/* 室内效果图渲染能力（render.interior）尚未实现，效果图比对入口暂先注释
               <button
                 type="button"
                 class={`chip-ctrl ${galleryTab === 'geolock' ? 'on' : ''}`}
@@ -194,6 +199,7 @@ export function DesignMode({
               >
                 效果图比对
               </button>
+              */}
             </Fragment>
           )}
 
@@ -214,6 +220,7 @@ export function DesignMode({
                   </option>
                 ))}
               </select>
+              {/* 与 CompareView 内部「左右并排 / 叠在一起看」按钮重复且未双向同步，统一保留 CompareView 内按钮
               <button
                 type="button"
                 class={`chip-ctrl ${compareStyle === 'side' ? 'on' : ''}`}
@@ -228,6 +235,7 @@ export function DesignMode({
               >
                 叠图看差异
               </button>
+              */}
             </Fragment>
           )}
 

@@ -180,10 +180,36 @@ export function stage3dState() {
   return stage;
 }
 
-/** 相机参数（毫米 + 角度）→ 世界坐标（米）。 */
-export function cameraPoseOf(cameraSpec) {
+/**
+ * 相机参数（毫米 + 角度）→ 世界坐标（米）。
+ * - 传入 centerMm 时（模型空间固定机位）：按模型平面 [x, y] 与竖向高度 z 换算，
+ *   与 scene-builder.mjs 的 (-centerMm[0], +height, -centerMm[1]) 保持完全一致；
+ * - 未传 centerMm 时（如 frameStage3D 的世界包围盒）：target 直接视为 Three.js 世界毫米 [x, yUp, z]。
+ */
+export function cameraPoseOf(cameraSpec, options = {}) {
   const spec = normalizeCamera(cameraSpec || {});
-  const target = new THREE.Vector3(spec.target[0] / MM, spec.target[1] / MM, spec.target[2] / MM);
+  const centerMm = Array.isArray(options?.centerMm) && options.centerMm.length === 2
+    && options.centerMm.every(Number.isFinite)
+    ? options.centerMm
+    : null;
+
+  let target;
+  if (centerMm && cameraSpec?.coordSpace !== 'world') {
+    const anchor = Array.isArray(cameraSpec?.anchor) && cameraSpec.anchor.length >= 2 && cameraSpec.anchor.every(Number.isFinite)
+      ? cameraSpec.anchor
+      : null;
+    const planX = anchor ? anchor[0] : spec.target[0];
+    const planY = anchor ? anchor[1] : spec.target[1];
+    const elevZ = Number.isFinite(cameraSpec?.heightMm) ? cameraSpec.heightMm : spec.target[2];
+    target = new THREE.Vector3(
+      (planX - centerMm[0]) / MM,
+      elevZ / MM,
+      (planY - centerMm[1]) / MM
+    );
+  } else {
+    target = new THREE.Vector3(spec.target[0] / MM, spec.target[1] / MM, spec.target[2] / MM);
+  }
+
   const distance = Math.max(spec.distanceMm / MM, 0.05);
   const azimuth = THREE.MathUtils.degToRad(spec.azimuthDeg);
   const elevation = THREE.MathUtils.degToRad(THREE.MathUtils.clamp(spec.elevationDeg, -89, 89));
@@ -199,7 +225,7 @@ export function cameraPoseOf(cameraSpec) {
 /** 平滑飞向一个固定机位；Node 或首帧可用 {instant: true} 直接落位。 */
 export function flyCameraTo(cameraSpec, options = {}) {
   if (!stage) return null;
-  const pose = cameraPoseOf(cameraSpec);
+  const pose = cameraPoseOf(cameraSpec, options);
   const duration = Number.isFinite(options.durationMs) ? Math.max(0, options.durationMs) : 280;
   const from = {position: stage.camera.position.clone(), target: (stage.controls?.target ?? stage.target).clone()};
   const apply = (position, target, fovDeg) => {

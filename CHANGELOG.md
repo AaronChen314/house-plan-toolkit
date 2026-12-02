@@ -1,5 +1,24 @@
 # 变更记录
 
+## 未发布 — 缺陷修复（底图 / 标注 / DXF）
+
+### 修复
+
+- **底图与构件镜像**：标注画布与平面视图各自在贴图仿射里手写了一个负号，把 y 向下的底图又翻了一次，导致底图和构件成镜像、贴不上。现在两处统一用 `domain/underlay.mjs` 的 `underlayAffine`；新增 `src/checks/underlay.mjs` 做像素级回归（左下必须有红块、右下必须有蓝块，错了即失败）。
+- **DXF 外圈尺寸标注全部丢失**：`src/cad/read.py` 对 `DIMENSION` 调 `ezdxf.path.make_path` 会抛异常并被静默跳过。现在按 `defpoint/defpoint2/defpoint3` 与标注角度自己算几何与文字（`actual_measurement` 在实体上常为空），并**不展开匿名块 `*D`**——LibreDWG 转出的多条标注常共用同一个块，按条展开会重复很多遍。
+- **底图没有尺寸线和文字**：`src/cad/raster.py` 之前只画折线。现在渲染 `DIMENSION`（尺寸线、45° 建筑标记、数字）、`TEXT/MTEXT/ATTRIB/ATTDEF`（中文用内置 `china-s`），画布外扩留边避免文字被裁，并展开一层块，与 `read.py` 的图元集合对齐。
+- **画布上的门点不到、看不到开启弧**：Model 层的门只有两条细线。现在补开启弧、半透明扇区热区与洞口热区，并加 `data-testid="model-door-<id>"`；标注冒烟新增"门有弧、有热区、点得中、能判为无效/删除"的断言。
+- **宽推拉门甩出几米长线**：`door` 契约新增 `doorType: swing | sliding | double`。推拉门不再生成 90° 开启端，改记 `slideMm`；`space-model/v1` 的 `openEnd` 改为可空（平开门仍必填），模型校验按门型分支；二维、三维白模与属性面板同步支持。
+- **属性面板"看着有值却点不了「指派」"**：切换选中对象时重置类别与依据；按钮按"已指派类别"判断可用性；禁用原因写在按钮旁（先选类别 / 先写依据）。只读图元按 Delete 不再静默，改为提示"可点忽略"。
+- **`space skills sync --project project.json` 报 ENOTDIR**：与其他命令统一，传文件时自动取所在目录。
+- **`space store` 重复的 `summary`**：删掉被覆盖的那条，帮助文本恢复 `--strict / --json / --limit`。
+- **`cad.raster` 的 FutureWarning**：优先 `import pymupdf as fitz`，旧版本回退 `fitz`。
+
+### 变更
+
+- 交付与检查读取门扇几何的地方全部按"`openEnd` 可空"处理：净空检查对推拉门跳过开启扇碰撞，白模按 `slideMm` 平移门扇。
+
+
 ## 未发布 — 设计工作台（M7）
 
 工作台从「看图纸的三个面板」变成一张设计决策台：底图核对、方案推敲、出图交付三个阶段在同一屏里，二维、三维与图纸共用一稿数据，终端与界面同时改同一份项目。
