@@ -1,8 +1,13 @@
 // 设计工作台：两稿比选。
 // 上半区双平面（左侧/右侧共享同一份相机状态，平移缩放零延迟同屏），下半区是结构化得失对照表。
-// 两个平面都由外部通过 renderPlan2D 插槽注入，本文件不直接引用 views/plan2d。
+// 两个平面直接组合 Plan2DView；外部若仍传 renderPlan2D 回调则优先用它（兼容旧接线与单测）。
 import {h, Fragment} from 'preact';
 import {useCallback, useState} from 'preact/hooks';
+import {Plan2DView} from '../plan2d/Plan2DView.jsx';
+
+function planPane(renderPlan2D, planProps) {
+  return typeof renderPlan2D === 'function' ? renderPlan2D(planProps) : <Plan2DView {...planProps} />;
+}
 
 const meter = (mm) => {
   if (!Number.isFinite(mm)) return '—';
@@ -91,7 +96,6 @@ export function CompareView(props) {
   }, [onCameraChange]);
 
   const planProps = {externalCamera: sharedCamera, camera: sharedCamera, onCameraChange: updateCamera, compact: true};
-  const slot = typeof renderPlan2D === 'function' ? renderPlan2D : null;
 
   const metrics = diff?.metricsDiff ?? null;
   const rooms = Array.isArray(metrics?.areaByRoom) ? metrics.areaByRoom : [];
@@ -107,9 +111,7 @@ export function CompareView(props) {
   // 左右两侧各自的数据必须一起透传下去，否则两边会画同一份模型。
   const sideSlot = (title, side, hint) => (
     <Pane title={title} side={side} hint={hint}>
-      {slot ? slot({...props, ...(side === 'right' ? right : left), side, editing: false, ...planProps}) : (
-        <div style={{padding: '16px', fontSize: '12px', lineHeight: 1.8, color: '#5a6570'}}>这一侧平面还没接上，先确认两稿都已加载。</div>
-      )}
+      {planPane(renderPlan2D, {...props, ...(side === 'right' ? right : left), side, editing: false, ...planProps})}
     </Pane>
   );
 
@@ -133,12 +135,10 @@ export function CompareView(props) {
         ) : (
           <div style={{position: 'relative', flex: 1, minWidth: 0, minHeight: 0}}>
             <div style={{position: 'absolute', inset: 0}}>
-              {slot ? slot({...props, ...left, side: 'left', editing: false, ...planProps}) : (
-                <div style={{padding: '16px', fontSize: '12px', color: '#5a6570'}}>这一侧的平面还没接上。</div>
-              )}
+              {planPane(renderPlan2D, {...props, ...left, side: 'left', editing: false, ...planProps})}
             </div>
             <div style={{position: 'absolute', inset: 0, pointerEvents: 'none', mixBlendMode: 'difference', opacity: 0.9}} aria-hidden="true">
-              {slot ? slot({...props, ...right, side: 'right', editing: false, ...planProps}) : null}
+              {planPane(renderPlan2D, {...props, ...right, side: 'right', editing: false, ...planProps})}
             </div>
             <div style={{position: 'absolute', left: '10px', bottom: '8px', background: 'rgba(255,255,255,.9)', border: '1px solid #dde3e8', borderRadius: '8px', padding: '4px 9px', fontSize: '11px', color: '#4a5560'}}>
               叠图：底色是左稿，叠上去的是右稿，重合处发灰、错位处发亮。

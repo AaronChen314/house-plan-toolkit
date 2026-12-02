@@ -1,8 +1,9 @@
 // 设计工作台：二三维同屏。
-// 左边平面由外部通过 renderPlan2D 插槽注入（本文件绝不直接引用 views/plan2d，避免与并行开发冲突）。
+// 左边平面直接组合 Plan2DView；外部若仍传 renderPlan2D 回调则优先用它（兼容旧接线与单测）。
 import {h, Fragment} from 'preact';
 import {useEffect, useMemo, useState} from 'preact/hooks';
 import {kindLabel} from '../../core/copy.js';
+import {Plan2DView} from '../plan2d/Plan2DView.jsx';
 import {Stage3DView} from '../stage3d/Stage3DView.jsx';
 
 function cameraOf(cameras, selection) {
@@ -54,13 +55,10 @@ export function SplitSyncView(props) {
     if (typeof props.onCameraSelect === 'function') props.onCameraSelect(id);
   };
 
+  const planProps = {...props, cameras: cameraList, compact: true, onCameraSelect: planCameraSelect};
   const planSlot = typeof renderPlan2D === 'function'
-    ? renderPlan2D({...props, cameras: cameraList, compact: true, onCameraSelect: planCameraSelect})
-    : (
-      <div style={{padding: '18px', fontSize: '13px', lineHeight: 1.8, color: '#5a6570'}}>
-        这一侧的平面暂时还没接上。等方案版本加载完成后，左边会自动显示当前稿的平面图。
-      </div>
-    );
+    ? renderPlan2D(planProps)
+    : <Plan2DView {...planProps} />;
 
   const selected = selection && typeof selection === 'object' && selection.id
     ? `${kindLabel(selection.kind)} ${selection.label ?? selection.id}`

@@ -18,6 +18,7 @@ import {createStreamHub} from './stream-hub.mjs';
 const STUDIO = path.join(ROOT, 'src/studio');
 const APP_ENTRY = path.join(STUDIO, 'app/main.jsx');
 const STYLES = path.join(STUDIO, 'styles.css');
+const DIST = path.join(STUDIO, '__dist__');
 const MIME = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
   '.json': 'application/json; charset=utf-8', '.glb': 'model/gltf-binary', '.gltf': 'model/gltf+json',
@@ -25,12 +26,25 @@ const MIME = {
   '.fbx': 'application/octet-stream', '.obj': 'text/plain; charset=utf-8', '.md': 'text/markdown; charset=utf-8'
 };
 
+// 代码分割：三维与分屏（three / GLTFLoader）被拆成 /chunks/*，首屏只拉 2D 所需的 /app.js。
 const BUILD_OPTIONS = {
-  entryPoints: [APP_ENTRY],
-  bundle: true, write: false, format: 'esm', target: ['es2022'],
-  jsxFactory: 'h', jsxFragment: 'Fragment', loader: {'.jsx': 'jsx'},
+  entryPoints: {app: APP_ENTRY},
+  outdir: DIST,
+  bundle: true, splitting: true, write: false, format: 'esm',
+  chunkNames: 'chunks/[name]-[hash]',
+  target: ['es2022'], jsxFactory: 'h', jsxFragment: 'Fragment', loader: {'.jsx': 'jsx'},
   define: {'process.env.NODE_ENV': '"production"'}, logLevel: 'silent'
 };
+
+// 把一次构建的全部产物放进内存：键统一成 URL 路径（'/app.js'、'/chunks/xxx.js'）。
+function bundleFiles(result) {
+  const files = new Map();
+  for (const file of result.outputFiles || []) {
+    const rel = path.relative(DIST, file.path).split(path.sep).join('/');
+    files.set(`/${rel}`, file.text);
+  }
+  return files;
+}
 
 // 开发态热更新：增量重编前端包 + 样式变更即时生效，构建成功后经 StreamHub 通知浏览器 reload。
 async function startWatcher(streams, onBundle) {
@@ -42,7 +56,7 @@ async function startWatcher(streams, onBundle) {
       setup(builder) {
         builder.onEnd(result => {
           if (result.errors.length || !result.outputFiles?.length) return;
-          onBundle(result.outputFiles[0].text);
+          onBundle(bundleFiles(result));
           streams.broadcastReload();
         });
       }
@@ -71,16 +85,16 @@ async function startWatcher(streams, onBundle) {
   };
 }
 
-let appJs = '';
+let assets = new Map();
 
 export async function startStudio({project, port = 0, host = '127.0.0.1', watch = false} = {}) {
   const defaultProject = project ? path.resolve(project) : '';
   const shell = fs.readFileSync(path.join(STUDIO, 'index.html'), 'utf8');
   const streams = createStreamHub();
-  appJs = '';
+  assets = new Map();
 
-  const appsWatcher = watch ? await startWatcher(streams, (text) => { appJs = text; }) : null;
-  if (!appsWatcher) appJs = (await esbuildBuild(BUILD_OPTIONS)).outputFiles[0].text;
+  const appsWatcher = watch ? await startWatcher(streams, (files) => { assets = files; }) : null;
+  if (!appsWatcher) assets = bundleFiles(await esbuildBuild(BUILD_OPTIONS));
 
   await initPlugins({
     projectDir: defaultProject ? path.dirname(defaultProject) : undefined,
@@ -100,7 +114,12 @@ export async function startStudio({project, port = 0, host = '127.0.0.1', watch 
         const html = shell.replace('<!--BOOT-->', `<script>window.__STUDIO_PROJECT__=${JSON.stringify(defaultProject)}</script>`);
         return send(res, 200, html, MIME['.html']);
       }
-      if (req.method === 'GET' && p === '/app.js') return send(res, 200, appJs, MIME['.js']);
+      // 主入口 /app.js 与按需加载的 /chunks/*.js 都从当前内存构建产物直出。
+      if (req.method === 'GET' && (p === '/app.js' || p.startsWith('/chunks/'))) {
+        const js = assets.get(p);
+        if (!js) return send(res, 404, JSON.stringify({error: 'not found'}));
+        return send(res, 200, js, MIME['.js']);
+      }
       if (req.method === 'GET' && p === '/styles.css') {
         return send(res, 200, appsWatcher ? appsWatcher.styles() : fs.readFileSync(STYLES, 'utf8'), MIME['.css']);
       }

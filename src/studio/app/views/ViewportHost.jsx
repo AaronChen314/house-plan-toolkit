@@ -3,16 +3,15 @@
 // 唯一职责：把 DesignMode 传进来的标准 ViewportProps 按 modality 组装成具体视口。
 // 这里不做业务判断、不拼能力参数、不写项目文件：
 //   - 2D/3D/分屏/对比/图纸五个模态共用同一份合并模型与同一套选中状态；
-//   - 分屏与对比的平面一律通过 renderPlan2D 插槽注入 Plan2DView，视口之间不互相 import；
-//   - 三维只走 stage3d/singleton.js 的全局唯一 WebGL 舞台，任何时刻最多一个 WebGL canvas；
+//   - 分屏与对比的平面直接组合 Plan2DView，不再经 renderPlan2D 回调插槽绕路；
+//   - 三维/分屏按需动态加载（three 与 GLTFLoader 不进首屏主包），
+//     只走 stage3d/singleton.js 的全局唯一 WebGL 舞台，任何时刻最多一个 WebGL canvas；
 //   - 对比右侧模型由内核层控制器统一拉取后同步传入，视口内零私有请求。
 import {h, Fragment} from 'preact';
-import {useMemo} from 'preact/hooks';
+import {useEffect, useMemo, useState} from 'preact/hooks';
 import {fileUrl} from '../core/transport.js';
 import {modalityLabel, versionLabel} from '../core/copy.js';
 import {Plan2DView} from './plan2d/Plan2DView.jsx';
-import {Stage3DView} from './stage3d/Stage3DView.jsx';
-import {SplitSyncView} from './split/SplitSyncView.jsx';
 import {CompareView} from './compare/CompareView.jsx';
 import {SheetViewer} from './gallery/SheetViewer.jsx';
 import {GeometryLockView} from './gallery/GeometryLockView.jsx';
@@ -62,6 +61,43 @@ function emptyState(title, detail) {
       <div style={{fontSize: '15px', fontWeight: 650, color: '#18222d'}}>{title}</div>
       <div style={{fontSize: '13px', lineHeight: 1.65, maxWidth: '420px'}}>{detail}</div>
     </div>
+  );
+}
+
+// 三维与分屏会拉进整个 three.js：只在真的切到这两个模态时才动态引用，
+// 首屏「平面」包体因此不含三维引擎；加载完成的组件缓存在模块级，切来切去不重复下载。
+const LAZY_VIEWS = {
+  stage3d: {load: () => import('./stage3d/Stage3DView.jsx'), Component: null, pending: null},
+  split: {load: () => import('./split/SplitSyncView.jsx'), Component: null, pending: null}
+};
+
+function LazyViewport({name, viewProps}) {
+  const entry = LAZY_VIEWS[name];
+  const [snapshot, setSnapshot] = useState(() => ({Component: entry.Component, error: ''}));
+  useEffect(() => {
+    if (entry.Component) {
+      setSnapshot({Component: entry.Component, error: ''});
+      return undefined;
+    }
+    let alive = true;
+    entry.pending = entry.pending || entry.load();
+    entry.pending.then(
+      (mod) => {
+        entry.Component = mod?.default ?? null;
+        if (alive) setSnapshot({Component: entry.Component, error: ''});
+      },
+      (error) => {
+        if (alive) setSnapshot({Component: null, error: error?.message || '三维视图加载失败'});
+      }
+    );
+    return () => { alive = false; };
+  }, [entry]);
+
+  const Loaded = snapshot.Component;
+  if (Loaded) return <Loaded {...viewProps} />;
+  return emptyState(
+    snapshot.error ? '三维视图暂时打不开' : '正在准备三维视图…',
+    snapshot.error || '立体场景带三维引擎，下载完成后会自动出现，平面视图不受影响。'
   );
 }
 
@@ -131,8 +167,6 @@ export function ViewportHost(props) {
     onCameraSelect
   };
 
-  const renderPlan2D = (subProps) => <Plan2DView {...subProps} />;
-
   // 图纸清单：按当前画廊页签把对应图种排在前面（图纸 / 彩平），其余仍可切换查看。
   const sheets = useMemo(() => {
     const wanted = galleryOptions?.tab === 'colorplan' ? 'colorplan' : 'doc';
@@ -176,28 +210,28 @@ export function ViewportHost(props) {
 
   if (modality === 'stage3d') {
     return slot(
-      <Stage3DView
-        model={model}
-        floor={floor}
-        stage3dOptions={stageOptions}
-        selection={selection}
-        errorIds={errorIds}
-        cameras={cameras}
-        onSelect={onSelect}
-        compact={false}
-        title="立体白模"
+      <LazyViewport
+        name="stage3d"
+        viewProps={{
+          model,
+          floor,
+          stage3dOptions: stageOptions,
+          selection,
+          errorIds,
+          cameras,
+          onSelect,
+          compact: false,
+          title: '立体白模'
+        }}
       />
     );
   }
 
   if (modality === 'split') {
     return slot(
-      <SplitSyncView
-        {...planProps}
-        cameras={cameras}
-        errorIds={errorIds}
-        stage3dOptions={stageOptions}
-        renderPlan2D={renderPlan2D}
+      <LazyViewport
+        name="split"
+        viewProps={{...planProps, cameras, errorIds, stage3dOptions: stageOptions}}
       />
     );
   }
@@ -219,7 +253,6 @@ export function ViewportHost(props) {
       <CompareView
         diff={compareOptions?.compareData ?? null}
         style={compareOptions?.style === 'overlay' ? 'overlay' : 'side'}
-        renderPlan2D={renderPlan2D}
         onSelect={onSelect}
         onCameraSelect={onCameraSelect}
         left={{
