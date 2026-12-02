@@ -49,13 +49,14 @@ export const commands = [
   {
     name: 'studio',
     group: '其他',
-    usage: 'space studio --project <project.json> [--port N] [--open]',
+    usage: 'space studio --project <project.json> [--port N] [--open] [--watch]',
     summary: '本地工作台',
     async run(args, {print}) {
       const project = args.take('--project');
       if (!project) throw new Error('需要 --project');
       const {startStudio} = await import('../../server/studio.mjs');
-      const server = await startStudio({project, port: Number(args.take('--port') || 0)});
+      const watch = args.flag('--watch');
+      const server = await startStudio({project, port: Number(args.take('--port') || 0), watch});
       print(`工作台：${server.url}`);
       if (args.flag('--open')) {
         const opener = process.platform === 'darwin'
