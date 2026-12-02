@@ -236,11 +236,10 @@
 
 分波次推进（遵循「先去过度防御锁死内部契约，再拆合模块」，每波次独立可合入并保持 `verify` 与 `verify:browser` 全绿）：
 
-- [ ] **Wave R0（前置脱水：去过度防御与契约锁死，三路并行）**：锁定 `Model / Polygon / Selection / Issue / Action / Props` 6 类内部唯一数据形状，删除 `draw / pick / locate` 三套多态几何猜测与 `store` 多别名兜底；清理纯逻辑层静默裸 `catch {}`、`.jsx` 伪 SSR 判断、`AppShell` 受控/非受控双轨签名与参数暗改；服务端补齐结构化 `error.code / blocker.code` 直透并删掉 `DeliverMode` 正则抠报错（单步先净减 ~900 行防御胶水）；上线 `tests/studio-arch.test.mjs` 静态守卫。
-- [ ] **Wave R1（服务端拆平与前端内核收口，两路并行）**：`studio-api.mjs` 拆为 `index / read-model / read-geometry / stream-hub` 四模块，移除 `/api/components` 专用写接口，单项目共享 SSE Watcher + `space studio --watch` 热更新；合并唯一 `kernel/api.js`，抽离纯 JS `kernel/controller.js` 统一接管路由预取（含 `compare` 并行取数）与 `commands.js` 写操作编排。
-- [ ] **Wave R2（外壳极薄化与去套娃，两路并行）**：废除 `renderViewport / renderPlan2D` 透传插槽，`WorkbenchShell.jsx` 压至 `< 180` 行纯布局；落地 `{Toolbar, Stage, Inspector}` 三阶插槽协议，将 `Baseline` 原画布内置右抽屉迁入全局右检视栏。
-- [ ] **Wave R3（唯一 `canvas2d` 制图引擎合流）**：提炼共享 `PlanCanvas.jsx` 图层管线（`underlay / cad-entities / space-model / design-overlay / rulers`）与可插拔 `traceTools / designTools`，退役旧 `src/studio/app/canvas/` 目录（净减 ~1,500+ 行重复代码）。
-- [ ] **Wave R4（分包缓存与收口）**：开启 esbuild 代码分割按需懒加载 `stage3d`（Three.js）；服务端启用按 `events.jsonl` `seq` 的内存读快照缓存；清零架构静态扫描临时豁免并归档文档。
+- [x] **Wave R0（前置脱水：去过度防御与契约锁死，三路并行）**：锁定 `Model / Polygon / Selection / Issue / Action / Props` 6 类内部唯一数据形状，删除 `draw / pick / locate` 多态几何别名与 `store` 双键名兜底；清理纯逻辑层静默裸 `catch {}`、`.jsx` 伪 SSR 判断、`AppShell` 重复默认态与参数暗改；服务端补齐结构化 `error.code / blocker.reason` 直透并删掉 `DeliverMode` 正则抠报错；上线 `tests/studio-arch.test.mjs` 静态守卫。
+- [x] **Wave R1（服务端拆平与前端内核收口，三路并行）**：`studio-api.mjs` 拆为 `index / shared / read-model / read-geometry / stream-hub` 模块，移除 `/api/components` 专用写接口，落地单项目共享 SSE Watcher、按 `seq` 读缓存与 `space studio --watch` 热更新；退役 `canvas/api.js` 归一至 `core/transport.js`，抽离纯 JS `core/controller.js` 接管路由预取（含 `compare` 双模型并行取数）与 `commands.js` 动作编排，将 `AppShell.jsx` 从 815 行压至 299 行；通过全局右栏插槽消除 `Baseline` 双右栏套娃。
+- [x] **Wave R2（共享 `canvas2d` 图层内核、千行组件拆薄与按需分包，三路并行）**：提炼共享 `canvas2d/`（`camera / underlay / cad-entities / room-labels / payload-ops`），将 `plan2d/draw.js` 从 1214 行减至 499 行（Canvas 绘制轨迹逐字节一致）；拆分 `canvas/editor.jsx`（1068 → 550 行）与 `BaselineMode.jsx`（495 → 106 行）并上线单文件 600 行复杂度上限守卫；废除 `renderViewport / renderPlan2D` 插槽透传，开启 `esbuild` 代码分割懒加载 Three.js（首屏 `/app.js` 从 1.59 MB 降至 350 KB，减重 78%）。
+- [ ] **后续深化（可选 R3）**：将标注画布交互工具与方案微调工具进一步封装为同一 `<PlanCanvas>` 组件下的可插拔 `traceTools / designTools` 插件，并清零剩余 2 项视口取数白名单。
 
 ## M8 远期：深化三维对照、几何锁画廊与工程图种扩展
 
