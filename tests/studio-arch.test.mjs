@@ -119,11 +119,36 @@ test('抽象收敛：canvas 私有传输层已退役，统一走 core/transport.
   const legacy = path.join(APP, 'canvas/api.js');
   assert.equal(fs.existsSync(legacy), false, 'canvas/api.js 已退役，不要再把私有传输层加回来');
 
-  const editor = path.join(APP, 'canvas/editor.jsx');
-  assert.ok(fs.existsSync(editor), '标注画布入口不存在');
-  const specs = specifiers(read(editor));
-  assert.ok(specs.includes('../core/transport.js'), '标注画布必须直连统一传输层');
-  assert.ok(!specs.includes('./api.js'), '标注画布不要再引用已删除的私有传输层');
+  const files = sourcesOf(path.join(APP, 'canvas'));
+  assert.ok(files.length > 0, '标注画布模块不存在');
+
+  const offenders = [];
+  for (const abs of files) {
+    const name = rel(abs);
+    for (const spec of specifiers(read(abs))) {
+      // 任何叫 api.js 的私有传输层都不许回到画布目录。
+      if (/(?:^|\/)api\.js$/.test(spec)) offenders.push(`${name} → ${spec}`);
+    }
+  }
+  assert.deepEqual(offenders, [], '画布取数只允许直连 core/transport.js');
+
+  const resources = path.join(APP, 'canvas/use-canvas-resources.js');
+  assert.ok(fs.existsSync(resources), '画布数据侧 hook 已抽离到 use-canvas-resources.js');
+  assert.ok(specifiers(read(resources)).includes('../core/transport.js'), '画布数据侧必须直连统一传输层');
+});
+
+test('复杂度警戒：核心目录单文件不超过 600 行', () => {
+  const dirs = ['src/server/studio', 'src/studio/app/modes', 'src/studio/app/canvas', 'src/studio/app/canvas2d']
+    .map((dir) => path.join(ROOT, dir))
+    .filter((dir) => fs.existsSync(dir));
+  assert.ok(dirs.length > 0, '核心目录都不存在');
+
+  const offenders = [];
+  for (const abs of dirs.flatMap((dir) => walk(dir, SOURCE))) {
+    const lines = read(abs).split('\n').length;
+    if (lines > 600) offenders.push(`${rel(abs)}（${lines} 行）`);
+  }
+  assert.deepEqual(offenders, [], '单文件超过 600 行：请拆成职责明确的小模块，避免再长出千行巨型组件');
 });
 
 test('反过度防御：Studio 内部禁止双键名 Action 兼容', () => {
