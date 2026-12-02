@@ -19,7 +19,6 @@ import {GeometryLockView} from './gallery/GeometryLockView.jsx';
 
 const IMAGE_RE = /\.(png|jpe?g|webp)$/i;
 const SVG_RE = /\.svg$/i;
-const LOCK_TABS = new Set(['lock', 'geolock', 'visual']);
 
 function camerasOf(model) {
   const list = [];
@@ -37,10 +36,10 @@ function camerasOf(model) {
   return list;
 }
 
-// 待高亮的问题构件：检查结论里的 handle / object / id 三种写法都认。
+// 待高亮的问题构件：检查结论里的 target.id / object / handle / id。
 function errorIdsOf(issues) {
   return (Array.isArray(issues) ? issues : [])
-    .map((item) => item?.handle ?? item?.object ?? item?.id ?? null)
+    .map((item) => item?.target?.id ?? item?.object ?? item?.handle ?? item?.id ?? null)
     .filter(Boolean)
     .map(String);
 }
@@ -273,7 +272,7 @@ export function ViewportHost(props) {
 
   if (modality === 'sheets') {
     const tab = String(galleryOptions?.tab ?? 'sheet');
-    if (LOCK_TABS.has(tab)) {
+    if (tab === 'geolock') {
       const base = renderImages.find((item) => /(base|white|mask|底图)/i.test(String(item.file ?? ''))) ?? null;
       const styled = renderImages.find((item) => item !== base) ?? null;
       return slot(

@@ -85,8 +85,8 @@ export function polygonOf(value) {
     const holes = (Array.isArray(value.holes) ? value.holes : []).map(ringOf).filter(Boolean);
     return {outer, holes};
   }
-  // 直接传房间 / 家具对象时，顺着常见字段再找一层：调用方不必先决定用哪个字段名。
-  for (const key of ['polygon', 'ring', 'footprint', 'outline']) {
+  // 直接传房间 / 家具对象时，顺着契约字段再找一层。
+  for (const key of ['polygon', 'ring', 'footprint']) {
     const nested = value[key];
     if (!nested || nested === value) continue;
     const poly = polygonOf(nested);
