@@ -14,25 +14,18 @@ function sameId(item, id) {
 }
 
 function floorsOf(model) {
-  if (!model || typeof model !== 'object') return [];
-  if (Array.isArray(model.floors) && model.floors.length) return model.floors.filter(Boolean);
-  if (model.floor && typeof model.floor === 'object') return [model.floor];
-  if (Array.isArray(model.walls) || Array.isArray(model.rooms) || Array.isArray(model.doors)) return [model];
-  return [];
+  return Array.isArray(model?.floors) ? model.floors.filter(Boolean) : [];
 }
 
 function levelElevationMap(model) {
   const map = new Map();
-  if (model && Array.isArray(model.floors) && model.defaults) {
-    try {
-      const resolved = resolveLevels(model);
-      for (const lvl of resolved.levels) map.set(lvl.id, lvl);
-      return map;
-    } catch {
-      // 缺省字段时安全退化为逐层 elevation 读取
-    }
+  const floors = floorsOf(model);
+  if (floors.length && model.defaults) {
+    const resolved = resolveLevels(model);
+    for (const lvl of resolved.levels) map.set(lvl.id, lvl);
+    return map;
   }
-  for (const floor of floorsOf(model)) {
+  for (const floor of floors) {
     const elevation = Number.isFinite(floor?.elevation) ? floor.elevation : 0;
     const wallHeight = Number.isFinite(floor?.wallHeight)
       ? floor.wallHeight

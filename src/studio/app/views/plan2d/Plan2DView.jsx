@@ -106,10 +106,8 @@ export function Plan2DView({
   const controlled = !!(externalCamera && Number.isFinite(externalCamera.w) && externalCamera.w > 0);
   const view = controlled ? externalCamera : internalView;
 
-  // 选中态两种写法都认：单个 {kind, id}，或多选目标数组 [{kind, id}]。
-  const selectionTarget = Array.isArray(selection)
-    ? (selection[0] || null)
-    : (selection && selection.kind ? selection : null);
+  // 选中态唯一形状：{kind, id} 或 null（框选多选由工具内部 batch 持有）。
+  const selectionTarget = selection && selection.kind ? selection : null;
 
   const floorModel = useMemo(() => resolveFloorModel(model, floor), [model, floor]);
   const floorId = String(floor || floorModel?.id || '');
@@ -163,7 +161,7 @@ export function Plan2DView({
     setGhostRect(next);
   }, []);
 
-  // 容器尺寸：ResizeObserver 优先，取不到再退回窗口 resize。
+  // 容器尺寸：ResizeObserver 订阅容器实际尺寸与 DPR。
   useEffect(() => {
     const el = stageRef.current;
     if (!el) return undefined;
@@ -172,16 +170,12 @@ export function Plan2DView({
       setRect(prev => (
         Math.abs(prev.width - next.width) < 0.5 && Math.abs(prev.height - next.height) < 0.5 ? prev : next
       ));
-      setDpr(typeof window !== 'undefined' ? (window.devicePixelRatio || 1) : 1);
+      setDpr(window.devicePixelRatio || 1);
     };
     measure();
-    if (typeof ResizeObserver === 'function') {
-      const ro = new ResizeObserver(measure);
-      ro.observe(el);
-      return () => ro.disconnect();
-    }
-    window.addEventListener('resize', measure);
-    return () => window.removeEventListener('resize', measure);
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
   }, []);
 
   // 自适应全图：楼层或项目换了才自动归位，用户自己的平移缩放不会被重置。
@@ -686,7 +680,7 @@ export function Plan2DView({
   }, [batch, batchBasis, mutate]);
 
   const cursor = tool === 'select'
-    ? (editing ? 'default' : 'default')
+    ? 'default'
     : tool === 'demolish' ? 'crosshair'
       : tool === 'newwall' ? 'crosshair' : 'copy';
 

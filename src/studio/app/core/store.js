@@ -71,9 +71,7 @@ export function createInitialState(initialRoute = defaultRoute()) {
 function parseStoreEvent(event) {
   const rel = String(event?.path ?? '').replace(/\\/g, '/');
   let scheme = event?.scheme ?? null;
-  let versionSeq = Number.isInteger(event?.versionSeq)
-    ? event.versionSeq
-    : (Number.isInteger(event?.version) ? event.version : null);
+  let versionSeq = Number.isInteger(event?.versionSeq) ? event.versionSeq : null;
   let datasetId = event?.datasetId ?? null;
 
   const verMatch = rel.match(/^data\/designs\/([^/]+)\/versions\/(\d+)\.json$/);
@@ -90,10 +88,7 @@ function parseStoreEvent(event) {
 
   const rawHandles = [
     ...(Array.isArray(event?.handles) ? event.handles : []),
-    ...(Array.isArray(event?.uses) ? event.uses : []),
-    ...(Array.isArray(event?.pulseHandles) ? event.pulseHandles : []),
-    ...(typeof event?.handle === 'string' && event.handle.trim() ? [event.handle.trim()] : []),
-    ...(typeof event?.target === 'string' && event.target.trim() ? [event.target.trim()] : [])
+    ...(typeof event?.handle === 'string' ? [event.handle] : [])
   ];
   const handles = [...new Set(rawHandles.filter(h => typeof h === 'string' && h.trim().length > 0))];
 
@@ -126,7 +121,7 @@ export function studioReducer(state = createInitialState(), action = {}) {
     case 'remote/projectLoaded': {
       return {
         ...state,
-        remote: {...state.remote, project: action.data ?? action.payload ?? null, error: null}
+        remote: {...state.remote, project: action.data ?? null, error: null}
       };
     }
 
@@ -135,7 +130,7 @@ export function studioReducer(state = createInitialState(), action = {}) {
         ...state,
         remote: {
           ...state.remote,
-          designs: action.data ?? action.payload ?? null,
+          designs: action.data ?? null,
           needsRefresh: false,
           error: null
         }
@@ -143,7 +138,7 @@ export function studioReducer(state = createInitialState(), action = {}) {
     }
 
     case 'remote/designLoaded': {
-      const designData = action.data ?? action.payload ?? null;
+      const designData = action.data ?? null;
       let upstreamNotice = state.runtime.upstreamNotice;
       if (state.draft && isDraftDirty(state.draft, savedPayloadOf(state)) && designData?.baseHash) {
         const check = checkDraftConflict(state.draft, designData.baseHash);
@@ -172,7 +167,7 @@ export function studioReducer(state = createInitialState(), action = {}) {
     }
 
     case 'remote/modelLoaded': {
-      const modelData = action.data ?? action.payload ?? null;
+      const modelData = action.data ?? null;
       const baseModel = action.baseModel !== undefined
         ? action.baseModel
         : (modelData?.baseModel !== undefined ? modelData.baseModel : state.remote.baseModel);
@@ -191,14 +186,14 @@ export function studioReducer(state = createInitialState(), action = {}) {
     case 'remote/baseModelLoaded': {
       return {
         ...state,
-        remote: {...state.remote, baseModel: action.data ?? action.payload ?? null}
+        remote: {...state.remote, baseModel: action.data ?? null}
       };
     }
 
     case 'remote/diffLoaded': {
       return {
         ...state,
-        remote: {...state.remote, diff: action.data ?? action.payload ?? null}
+        remote: {...state.remote, diff: action.data ?? null}
       };
     }
 
@@ -307,7 +302,7 @@ export function studioReducer(state = createInitialState(), action = {}) {
     }
 
     case 'runtime/hello': {
-      const hello = action.data ?? action.payload ?? {};
+      const hello = action.data ?? {};
       return {
         ...state,
         runtime: {
@@ -339,7 +334,7 @@ export function studioReducer(state = createInitialState(), action = {}) {
     }
 
     case 'runtime/lockChanged': {
-      const lock = action.lock ?? action.payload ?? action;
+      const lock = action.lock ?? null;
       return {
         ...state,
         runtime: {
@@ -354,7 +349,7 @@ export function studioReducer(state = createInitialState(), action = {}) {
     }
 
     case 'runtime/jobFrame': {
-      const frame = action.frame ?? action.payload;
+      const frame = action.frame;
       if (!frame || typeof frame !== 'object') return state;
       const jobs = [...state.runtime.jobs, frame].slice(-MAX_JOBS);
       let activeJob = state.runtime.activeJob;
@@ -388,7 +383,7 @@ export function studioReducer(state = createInitialState(), action = {}) {
     }
 
     case 'runtime/storeEvent': {
-      const event = action.event ?? action.payload;
+      const event = action.event;
       if (!event || typeof event !== 'object') return state;
       const parsed = parseStoreEvent(event);
       const events = [...state.runtime.events, event].slice(-MAX_EVENTS);

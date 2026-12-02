@@ -147,7 +147,7 @@ export function hitTestPlan({
   };
 
   // 1) 固定机位视锥锚点
-  if (!isLayerHidden(hidden, ['camera', 'cameras'])) {
+  if (!isLayerHidden(hidden, ['camera'])) {
     const seenCams = new Set();
     const camPool = [
       ...(Array.isArray(cameras) ? cameras : []),
@@ -171,7 +171,7 @@ export function hitTestPlan({
   }
 
   // 2) 门扇实体线（开启扇弧不参与拾取）
-  if (!isLayerHidden(hidden, ['door', 'doors', 'openings'])) {
+  if (!isLayerHidden(hidden, ['door', 'openings'])) {
     for (const door of Array.isArray(floorModel.doors) ? floorModel.doors : []) {
       const id = door?.handle ?? door?.id;
       if (!id) continue;
@@ -185,7 +185,7 @@ export function hitTestPlan({
   }
 
   // 3) 窗洞实体线 / 轮廓
-  if (!isLayerHidden(hidden, ['window', 'windows', 'windowOpenings', 'openings'])) {
+  if (!isLayerHidden(hidden, ['window', 'openings'])) {
     const windows = Array.isArray(floorModel.windowOpenings)
       ? floorModel.windowOpenings
       : (Array.isArray(floorModel.windows) ? floorModel.windows : []);
@@ -206,7 +206,7 @@ export function hitTestPlan({
   }
 
   // 4) 墙体与柱体
-  if (!isLayerHidden(hidden, ['wall', 'walls'])) {
+  if (!isLayerHidden(hidden, ['wall'])) {
     for (const wall of Array.isArray(floorModel.walls) ? floorModel.walls : []) {
       const id = wall?.handle ?? wall?.id;
       if (!id) continue;
@@ -224,7 +224,7 @@ export function hitTestPlan({
     }
   }
 
-  if (!isLayerHidden(hidden, ['column', 'columns'])) {
+  if (!isLayerHidden(hidden, ['column'])) {
     for (const col of Array.isArray(floorModel.columns) ? floorModel.columns : []) {
       const id = col?.handle ?? col?.id;
       if (!id) continue;
@@ -256,7 +256,7 @@ export function hitTestPlan({
   }
 
   // 6) 房间多边形面
-  if (!isLayerHidden(hidden, ['room', 'rooms'])) {
+  if (!isLayerHidden(hidden, ['room'])) {
     for (const room of Array.isArray(floorModel.rooms) ? floorModel.rooms : []) {
       const id = room?.id;
       if (!id) continue;
@@ -295,7 +295,7 @@ export function cycleCandidate(prevPick, candidates, nowMs = Date.now(), options
   }
 
   const keys = candidateKeys(candidates);
-  const prevAt = prevPick?.atMs ?? prevPick?.nowMs ?? prevPick?.timestamp;
+  const prevAt = prevPick?.atMs ?? null;
   const withinWindow = Number.isFinite(prevAt)
     && nowMs >= prevAt
     && (nowMs - prevAt) <= CYCLE_WINDOW_MS;
@@ -310,18 +310,9 @@ export function cycleCandidate(prevPick, candidates, nowMs = Date.now(), options
   }
 
   let nextIndex = 0;
-  if (withinWindow && sameSpot && prevPick) {
-    if (Array.isArray(prevPick.keys)) {
-      if (sameKeyList(prevPick.keys, keys) && Number.isInteger(prevPick.index)) {
-        nextIndex = (prevPick.index + 1) % candidates.length;
-      }
-    } else if (prevPick.selected) {
-      const prevKey = `${prevPick.selected.kind}:${prevPick.selected.id}`;
-      const matchIdx = keys.indexOf(prevKey);
-      if (matchIdx >= 0) {
-        nextIndex = (matchIdx + 1) % candidates.length;
-      }
-    }
+  if (withinWindow && sameSpot && Array.isArray(prevPick?.keys)
+    && sameKeyList(prevPick.keys, keys) && Number.isInteger(prevPick.index)) {
+    nextIndex = (prevPick.index + 1) % candidates.length;
   }
 
   return {
@@ -436,7 +427,7 @@ export function boxSelectPlan({
   const hidden = toHiddenSet(hiddenLayers);
   const items = [];
 
-  if (!isLayerHidden(hidden, ['wall', 'walls'])) {
+  if (!isLayerHidden(hidden, ['wall'])) {
     for (const wall of Array.isArray(floorModel.walls) ? floorModel.walls : []) {
       const id = wall?.handle ?? wall?.id;
       if (!id) continue;
@@ -448,7 +439,7 @@ export function boxSelectPlan({
     }
   }
 
-  if (!isLayerHidden(hidden, ['column', 'columns'])) {
+  if (!isLayerHidden(hidden, ['column'])) {
     for (const col of Array.isArray(floorModel.columns) ? floorModel.columns : []) {
       const id = col?.handle ?? col?.id;
       if (!id) continue;
@@ -459,7 +450,7 @@ export function boxSelectPlan({
     }
   }
 
-  if (!isLayerHidden(hidden, ['door', 'doors', 'openings'])) {
+  if (!isLayerHidden(hidden, ['door', 'openings'])) {
     for (const door of Array.isArray(floorModel.doors) ? floorModel.doors : []) {
       const id = door?.handle ?? door?.id;
       if (!id) continue;
@@ -470,7 +461,7 @@ export function boxSelectPlan({
     }
   }
 
-  if (!isLayerHidden(hidden, ['window', 'windows', 'windowOpenings', 'openings'])) {
+  if (!isLayerHidden(hidden, ['window', 'openings'])) {
     const windows = Array.isArray(floorModel.windowOpenings)
       ? floorModel.windowOpenings
       : (Array.isArray(floorModel.windows) ? floorModel.windows : []);
@@ -497,7 +488,7 @@ export function boxSelectPlan({
     }
   }
 
-  if (includeRooms && !isLayerHidden(hidden, ['room', 'rooms'])) {
+  if (includeRooms && !isLayerHidden(hidden, ['room'])) {
     for (const room of Array.isArray(floorModel.rooms) ? floorModel.rooms : []) {
       const id = room?.id;
       if (!id) continue;
