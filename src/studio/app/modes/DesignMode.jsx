@@ -1,9 +1,9 @@
-// 设计工作台：方案设计模式——单行不折行的舞台顶条、全宽并发通知条、多模态视口插槽与精调胶囊。
-// 与视口组件零耦合：中央区域只调用外部传入的 renderViewport(viewportProps)，
-// 外壳绝不 import views/plan2d 或 views/stage3d。
+// 设计工作台：方案设计模式——单行不折行的舞台顶条、全宽并发通知条、多模态视口与精调胶囊。
+// 中央舞台默认渲染内置 ViewportHost；外部若传入 renderViewport 则以它为兼容插槽。
 import {h, Fragment} from 'preact';
 import {useState, useMemo} from 'preact/hooks';
 import {modalityLabel, statusLabel, versionLabel} from '../core/copy.js';
+import {ViewportHost} from '../views/ViewportHost.jsx';
 
 const MODALITIES = ['plan2d', 'stage3d', 'split', 'compare', 'sheets'];
 
@@ -42,7 +42,7 @@ export function DesignMode({
   onGalleryTab = () => {}
 }) {
   const [staleDismissed, setStaleDismissed] = useState(false);
-  const [compareStyle, setCompareStyle] = useState('side');
+  const compareStyle = 'side';
   const modality = state.route?.modality || 'plan2d';
   const layers = state.ui?.layers || {grid: true, clearance: false, cameras: true, cadRaw: false, underlay: false};
   const stage3dOptions = state.ui?.stage3dOptions || {cutLow: true, exploded: false, ghostDemolish: true, activeCam: null};
@@ -83,7 +83,9 @@ export function DesignMode({
       targetScheme: compareTarget?.scheme ?? null,
       targetSeq: compareTarget?.seq ?? null,
       style: compareStyle,
-      compareData: state.remote?.diff || null
+      compareData: state.remote?.diff || null,
+      rightModel: state.remote?.rightModel ?? null,
+      rightError: state.remote?.rightError ?? ''
     },
     galleryOptions: {tab: galleryTab, sheetLayers: {}},
     model,
@@ -102,7 +104,6 @@ export function DesignMode({
   };
 
   const toggleLayer = (key) => actions.setLayers({[key]: !layers?.[key]});
-  const toggle3d = (key) => actions.setStage3d({[key]: !stage3dOptions?.[key]});
 
   return (
     <section class="stage-col">
@@ -128,15 +129,6 @@ export function DesignMode({
         <div class="stage-bar-right">
           {(modality === 'plan2d' || modality === 'split') && (
             <Fragment>
-              {/* 过道流线图层尚未在 2D 平面中实现绘制，暂先注释掉避免无效开关
-              <button
-                type="button"
-                class={`chip-ctrl ${layers?.clearance ? 'on' : ''}`}
-                onClick={() => toggleLayer('clearance')}
-              >
-                过道流线
-              </button>
-              */}
               <button
                 type="button"
                 class={`chip-ctrl ${layers?.cameras ? 'on' : ''}`}
@@ -146,34 +138,6 @@ export function DesignMode({
               </button>
             </Fragment>
           )}
-
-          {/* 3D 剖低 / 分层 / 已拆虚影按钮与 Stage3DView 内部工具栏重复且会被内部状态覆盖，统一由 Stage3DView 自身工具栏控制
-          {(modality === 'stage3d' || modality === 'split') && (
-            <Fragment>
-              <button
-                type="button"
-                class={`chip-ctrl ${stage3dOptions?.cutLow ? 'on' : ''}`}
-                onClick={() => toggle3d('cutLow')}
-              >
-                剖低墙体
-              </button>
-              <button
-                type="button"
-                class={`chip-ctrl ${stage3dOptions?.exploded ? 'on' : ''}`}
-                onClick={() => toggle3d('exploded')}
-              >
-                分层拉开
-              </button>
-              <button
-                type="button"
-                class={`chip-ctrl ${stage3dOptions?.ghostDemolish ? 'on' : ''}`}
-                onClick={() => toggle3d('ghostDemolish')}
-              >
-                已拆虚影
-              </button>
-            </Fragment>
-          )}
-          */}
 
           {modality === 'sheets' && (
             <Fragment>
@@ -191,15 +155,6 @@ export function DesignMode({
               >
                 彩色平面图
               </button>
-              {/* 室内效果图渲染能力（render.interior）尚未实现，效果图比对入口暂先注释
-              <button
-                type="button"
-                class={`chip-ctrl ${galleryTab === 'geolock' ? 'on' : ''}`}
-                onClick={() => onGalleryTab('geolock')}
-              >
-                效果图比对
-              </button>
-              */}
             </Fragment>
           )}
 
@@ -220,22 +175,6 @@ export function DesignMode({
                   </option>
                 ))}
               </select>
-              {/* 与 CompareView 内部「左右并排 / 叠在一起看」按钮重复且未双向同步，统一保留 CompareView 内按钮
-              <button
-                type="button"
-                class={`chip-ctrl ${compareStyle === 'side' ? 'on' : ''}`}
-                onClick={() => setCompareStyle('side')}
-              >
-                左右并排
-              </button>
-              <button
-                type="button"
-                class={`chip-ctrl ${compareStyle === 'overlay' ? 'on' : ''}`}
-                onClick={() => setCompareStyle('overlay')}
-              >
-                叠图看差异
-              </button>
-              */}
             </Fragment>
           )}
 
@@ -311,16 +250,9 @@ export function DesignMode({
           </div>
         )}
 
-        {renderViewport ? (
-          renderViewport(viewportProps)
-        ) : (
-          <div class="stage-placeholder" data-testid="stage-placeholder">
-            <div class="placeholder-title">{modalityLabel(modality)}视图</div>
-            <div class="placeholder-desc">
-              中央舞台已就位，具体视图组件接入后会直接渲染在这里。
-            </div>
-          </div>
-        )}
+        {renderViewport
+          ? renderViewport(viewportProps)
+          : <ViewportHost {...viewportProps} />}
 
         {modality === 'plan2d' && (
           <div class="legend-strip">

@@ -36,6 +36,8 @@ export function createInitialState(initialRoute = defaultRoute()) {
       design: null,
       model: null,
       baseModel: null,
+      rightModel: null,
+      rightError: null,
       diff: null,
       needsRefresh: false,
       loading: false,
@@ -194,6 +196,18 @@ export function studioReducer(state = createInitialState(), action = {}) {
       return {
         ...state,
         remote: {...state.remote, diff: action.data ?? null}
+      };
+    }
+
+    // 对比右侧：由内核层控制器统一拉取，视口只做纯受控渲染；切离对比时传 data: null 清空。
+    case 'remote/rightModelLoaded': {
+      return {
+        ...state,
+        remote: {
+          ...state.remote,
+          rightModel: action.data ?? null,
+          rightError: action.error ?? null
+        }
       };
     }
 
@@ -569,6 +583,53 @@ export function selectActiveVersion(state) {
     }
   }
   return found;
+}
+
+// 视口当前该画哪份模型 / 哪份合并结果：草稿优先，其次服务端快照。
+export function selectVisibleModel(state) {
+  const baseModel = state?.remote?.baseModel || null;
+  if (baseModel) return selectWorkingModel(state) || baseModel;
+  return state?.remote?.model?.model || state?.remote?.model || null;
+}
+
+export function selectVisibleMerge(state) {
+  if (state?.draft) return selectWorkingMerge(state);
+  return state?.remote?.design?.merge ?? null;
+}
+
+// 外壳与各模式共用的派生视图数据：方案 / 稿次 / 底图 / 草稿改动量一次算齐。
+export function selectViewData(state) {
+  const scheme = selectActiveScheme(state);
+  const version = selectActiveVersion(state);
+  const versions = Array.isArray(scheme?.versions) ? scheme.versions : [];
+  const latestSeq = versions.reduce((best, item) => {
+    const seq = Number(item?.seq);
+    return Number.isInteger(seq) && seq > best ? seq : best;
+  }, 0) || (version?.seq ?? 0);
+  const draft = state?.draft || null;
+  const route = state?.route || {};
+  return {
+    scheme,
+    schemeId: scheme?.scheme ?? route.scheme ?? null,
+    schemes: Array.isArray(state?.remote?.designs?.schemes) ? state.remote.designs.schemes : [],
+    datasets: Array.isArray(state?.remote?.designs?.datasets) ? state.remote.designs.datasets : [],
+    version,
+    seq: Number.isInteger(route.seq) ? route.seq : (version?.seq ?? latestSeq),
+    status: version?.status ?? 'draft',
+    latestSeq,
+    nextSeq: latestSeq + 1,
+    datasetId: scheme?.dataset
+      ?? state?.remote?.design?.design?.dataset
+      ?? state?.remote?.design?.version?.dataset
+      ?? null,
+    editing: Boolean(draft),
+    dirty: Boolean(draft) && isDraftDirty(draft, state?.remote?.design?.version?.payload ?? null),
+    changeCount: Array.isArray(draft?.undoStack) ? draft.undoStack.length : 0,
+    canUndo: (draft?.undoStack?.length ?? 0) > 0,
+    canRedo: (draft?.redoStack?.length ?? 0) > 0,
+    lock: state?.runtime?.lock ?? {locked: false},
+    follow: state?.runtime?.followCli !== false
+  };
 }
 
 export function selectWorkingPayload(state) {

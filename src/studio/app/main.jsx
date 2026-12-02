@@ -2,9 +2,9 @@
 //
 // 分工：
 //   - 本文件只做「打开项目、建 store、接 SSE、挂外壳」；
-//   - 远端快照由 AppShell 统一拉取（/api/project、/api/designs、/api/design、/api/model、/api/diff）；
-//   - 终端写完盘后这里只递增 reloadSignal，是否真的重取由 AppShell 按草稿隔离规则决定；
-//   - 具体视口由 views/ViewportHost 按模态组装，外壳与视口互不 import。
+//   - 远端快照由 AppShell 的控制器统一拉取；
+//   - 终端写完盘后这里只递增 reloadSignal，是否真的重取由外壳按草稿隔离规则决定；
+//   - 具体视口由 DesignMode 直接渲染内置 ViewportHost，不再经 renderViewport 插槽透传。
 import {h, Fragment, render} from 'preact';
 import {useState, useEffect, useRef} from 'preact/hooks';
 import {createInitialState, createStudioStore} from './core/store.js';
@@ -12,7 +12,6 @@ import {connectProjectStream} from './core/stream.js';
 import {isDraftDirty} from './core/draft.js';
 import {getJson} from './core/transport.js';
 import {AppShell} from './shell/AppShell.jsx';
-import {ViewportHost} from './views/ViewportHost.jsx';
 
 function initialProject() {
   const injected = window.__STUDIO_PROJECT__;
@@ -89,6 +88,8 @@ function App() {
       onLock: (lock) => {
         store.dispatch({type: 'runtime/lockChanged', lock: lock || {locked: false}});
       },
+      // `space studio --watch` 增量重编完成后整页重载，草稿靠 localStorage 原位恢复。
+      onReload: () => window.location.reload(),
       onError: () => {}
     });
     return () => {
@@ -133,12 +134,7 @@ function App() {
 
   return (
     <Fragment>
-      <AppShell
-        projectPath={opened}
-        store={store}
-        reloadSignal={reloadSignal}
-        renderViewport={viewportProps => <ViewportHost {...viewportProps} />}
-      />
+      <AppShell projectPath={opened} store={store} reloadSignal={reloadSignal} />
       <button
         type="button"
         onClick={() => {

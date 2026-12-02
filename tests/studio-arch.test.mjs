@@ -93,7 +93,7 @@ test('架构守卫：共享视口层禁止反向依赖外壳与模式层、禁�
 });
 
 // 只减不增：后续波次把请求搬进内核层后，必须同步从这里移除。
-const LEGACY_VIEW_FETCH_EXEMPT = new Set(['src/studio/app/views/ViewportHost.jsx', 'src/studio/app/views/plan2d/Plan2DView.jsx', 'src/studio/app/views/gallery/SheetViewer.jsx']);
+const LEGACY_VIEW_FETCH_EXEMPT = new Set(['src/studio/app/views/plan2d/Plan2DView.jsx', 'src/studio/app/views/gallery/SheetViewer.jsx']);
 
 test('架构守卫：视口组件禁止私自网络请求（迁移白名单只减不增）', () => {
   const files = sourcesOf(...['views', 'canvas2d', 'stage3d', 'compare', 'gallery'].map((n) => path.join(APP, n)));
