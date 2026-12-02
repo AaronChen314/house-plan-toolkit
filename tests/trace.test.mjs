@@ -3,15 +3,13 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import {spawnSync} from 'node:child_process';
-import {fileURLToPath} from 'node:url';
+import {runCli} from '../src/cli/dispatch.mjs';
 import {runCapability} from '../src/capabilities/index.mjs';
 import {openStore} from '../src/store/index.mjs';
 import {wallPolygon, imageToModel, mergeTrace, traceHandle} from '../src/domain/tracing.mjs';
 import {validateTraceSpec, traceSpec, underlay} from '../src/contracts/index.mjs';
 
-const BIN = fileURLToPath(new URL('../bin/space.mjs', import.meta.url));
-const space = (...args) => spawnSync(process.execPath, [BIN, ...args], {encoding: 'utf8'});
+const space = (...args) => runCli(args);
 
 const MODEL = {
   schema: 'space-model/v1', units: 'mm', projectId: 'trace-demo', defaults: {slab: 150},
@@ -122,17 +120,17 @@ test('CLI：trace save / list', async () => {
   const {dir, file} = await tempProject();
   const itemsFile = path.join(dir, 'items.json');
   fs.writeFileSync(itemsFile, JSON.stringify([{kind: 'wall', from: [0, 0], to: [3000, 0], thicknessMm: 150}]));
-  const saved = space('trace', 'save', '--project', file, '--dataset', 'd1', '--file', itemsFile, '--actor', 'tester',
+  const saved = await space('trace', 'save', '--project', file, '--dataset', 'd1', '--file', itemsFile, '--actor', 'tester',
     '--underlay', JSON.stringify({file: 'output/cad/underlay.png', mmPerPx: 10, origin: [0, 0]}));
   assert.equal(saved.status, 0, saved.stdout + saved.stderr);
   assert.match(saved.stdout, /新增 1 面墙/);
 
-  const listed = space('trace', 'list', '--project', file, '--dataset', 'd1');
+  const listed = await space('trace', 'list', '--project', file, '--dataset', 'd1');
   assert.equal(listed.status, 0, listed.stderr);
   assert.match(listed.stdout, /描图记录 1 条/);
   assert.match(listed.stdout, /tester/);
 
-  const bad = space('trace', 'save', '--project', file, '--dataset', 'd1', '--items', '[]', '--actor', 'x');
+  const bad = await space('trace', 'save', '--project', file, '--dataset', 'd1', '--items', '[]', '--actor', 'x');
   assert.equal(bad.status, 1);
 });
 

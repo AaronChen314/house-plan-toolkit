@@ -184,7 +184,7 @@ export function embedJson(value) {
 
 // 单文件只读快照：内嵌数据 + 哈希清单 + 一段「只读、离线、不能回写」的说明。
 // 不带时间戳；体积超过 MAX_SNAPSHOT_BYTES 直接拒绝，不交一个打不开的文件。
-export function snapshotHtml({design = null, dataset = null, model = null, docManifest = null, renders = [], hashes = [], name = ''} = {}) {
+export function snapshotHtml({design = null, dataset = null, model = null, docManifest = null, renders = [], hashes = [], name = '', maxBytes = MAX_SNAPSHOT_BYTES} = {}) {
   const list = [...(Array.isArray(hashes) ? hashes : [])]
     .map(h => ({path: String(h?.path ?? ''), sha256: String(h?.sha256 ?? ''), ...(Number.isFinite(h?.bytes) ? {bytes: Number(h.bytes)} : {})}))
     .sort((a, b) => a.path.localeCompare(b.path));
@@ -255,8 +255,8 @@ ${sectionItems}
 `;
 
   const bytes = utf8Bytes(html);
-  if (bytes > MAX_SNAPSHOT_BYTES) {
-    throw new Error(`只读快照 ${bytes} 字节，超过体积上限 ${MAX_SNAPSHOT_BYTES} 字节；请缩小范围或分方案导出`);
+  if (bytes > maxBytes) {
+    throw new Error(`只读快照 ${bytes} 字节，超过体积上限 ${maxBytes} 字节；请缩小范围或分方案导出`);
   }
   return html;
 }

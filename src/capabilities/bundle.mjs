@@ -395,6 +395,7 @@ export const capabilities = [
           return {...head, base64: f.buffer.toString('base64')};
         });
 
+      const limit = ctx.maxSnapshotBytes ?? MAX_SNAPSHOT_BYTES;
       let html;
       try {
         html = snapshotHtml({
@@ -404,10 +405,11 @@ export const capabilities = [
           model: input.modelRel ? wrap(input.modelRel, input.model) : null,
           docManifest: scopedManifest ? wrap(docManifestFile(), scopedManifest) : null,
           renders,
-          hashes
+          hashes,
+          maxBytes: limit
         });
       } catch (e) {
-        throw fail('E_DATA_RULE', e.message, {limit: MAX_SNAPSHOT_BYTES});
+        throw fail('E_DATA_RULE', e.message, {limit});
       }
 
       const existingSha = ctx.store.exists(file) ? ctx.store.hashOf(file) : null;

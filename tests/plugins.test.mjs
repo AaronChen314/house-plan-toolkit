@@ -3,15 +3,13 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import {spawnSync} from 'node:child_process';
-import {fileURLToPath} from 'node:url';
+import {runCli} from '../src/cli/dispatch.mjs';
 import {PLUGIN_SCHEMA, validatePluginManifest, pluginsEnabled, validatePluginIdFree} from '../src/contracts/index.mjs';
 import {pluginDirs} from '../src/capabilities/plugins.mjs';
 import {initPlugins, listCapabilities, checkCapabilities, pluginSummary, getCapability, runCapability} from '../src/capabilities/index.mjs';
 import {startStudio} from '../src/server/studio.mjs';
 
-const BIN = fileURLToPath(new URL('../bin/space.mjs', import.meta.url));
-const space = (...args) => spawnSync(process.execPath, [BIN, ...args], {encoding: 'utf8'});
+const space = (...args) => runCli(args);
 
 const CAPABILITY = (id, title = '插件能力') => `export const capabilities = [{
   id: '${id}',
@@ -112,31 +110,35 @@ test('插件能力与内置能力走同一条执行路径', async () => {
   }
 });
 
-test('CLI：plugin list 与 cap 门面都看得到插件', () => {
-  const {projectFile, projectDir} = pluginProject();
-  const disabled = space('plugin', 'list', '--project', projectFile);
-  assert.equal(disabled.status, 0, disabled.stderr);
-  assert.match(disabled.stdout, /已关闭/);
+test('CLI：plugin list 与 cap 门面都看得到插件', async () => {
+  const {projectFile} = pluginProject();
+  try {
+    const disabled = await space('plugin', 'list', '--project', projectFile);
+    assert.equal(disabled.status, 0, disabled.stderr);
+    assert.match(disabled.stdout, /已关闭/);
 
-  const env = {...process.env, SPACE_PLUGINS: '1'};
-  const listed = spaceEnv(env, 'plugin', 'list', '--project', projectFile);
-  assert.match(listed.stdout, /已开启/);
-  assert.match(listed.stdout, /demo@1\.0\.0/);
-  assert.match(listed.stdout, /demo\.count/);
+    const env = {SPACE_PLUGINS: '1'};
+    const listed = await spaceEnv(env, 'plugin', 'list', '--project', projectFile);
+    assert.match(listed.stdout, /已开启/);
+    assert.match(listed.stdout, /demo@1\.0\.0/);
+    assert.match(listed.stdout, /demo\.count/);
 
-  const caps = spaceEnv(env, 'cap', 'list', '--project', projectFile);
-  assert.match(caps.stdout, /demo\.count/);
+    const caps = await spaceEnv(env, 'cap', 'list', '--project', projectFile);
+    assert.match(caps.stdout, /demo\.count/);
 
-  const run = spaceEnv(env, 'cap', 'run', 'demo.count', '--project', projectFile);
-  assert.equal(run.status, 0, run.stderr);
-  assert.match(run.stdout, /ok/);
+    const run = await spaceEnv(env, 'cap', 'run', 'demo.count', '--project', projectFile);
+    assert.equal(run.status, 0, run.stderr);
+    assert.match(run.stdout, /ok/);
 
-  const check = spaceEnv(env, 'capabilities', '--check');
-  assert.equal(check.status, 0, check.stderr);
+    const check = await spaceEnv(env, 'capabilities', '--check');
+    assert.equal(check.status, 0, check.stderr);
 
-  // 关闭时看不到插件能力
-  const off = space('cap', 'list', '--project', projectFile);
-  assert.doesNotMatch(off.stdout, /demo\.count/);
+    // 关闭时看不到插件能力
+    const off = await space('cap', 'list', '--project', projectFile);
+    assert.doesNotMatch(off.stdout, /demo\.count/);
+  } finally {
+    await initPlugins({enabled: false});
+  }
 });
 
 test('工作台：插件能力出现在能力清单里', async () => {
@@ -165,5 +167,5 @@ test('工作台：插件能力出现在能力清单里', async () => {
 });
 
 function spaceEnv(env, ...args) {
-  return spawnSync(process.execPath, [BIN, ...args], {encoding: 'utf8', env});
+  return runCli(args, {env});
 }

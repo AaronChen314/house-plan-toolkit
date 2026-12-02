@@ -31,12 +31,14 @@
 - 数据约定在 `schemas/` 与各契约模块；项目骨架在 `templates/project/`；合成示例在 `examples/two-level/`。
 - 技能正文在 `skills/`，其中的 `references/` 由 `npm run skills:build` 从 `docs/` 同步，不要手改。
 - 早期脚本在 `src/legacy/`，通过 `space run` 调用。
+- 单测保持轻快（`tests/*.test.mjs`）：禁止在单测里写 `performance.now()` 计时 benchmark、大规模压测、几十 MB 载荷或高频起 CLI 子进程；CLI 命令测试优先走 `src/cli/dispatch.mjs` 的 `runCli` 同进程分发。重型性能基准统一归拢在 `src/benchmarks/`（`npm run bench` / `npm run bench:index`），**只在有明确指令或发版前执行**，平时写单测不要乱加 benchmark。
 
 ## 验证
 
 ```sh
-npm run verify                      # 快速门禁：测试 + 契约 + 目录 + 技能 + 发布边界
-npm run verify:browser              # 浏览器冒烟（需要 Chrome）
+node --test tests/<相关>.test.mjs   # 日常开发/提交：只跑相关单测，不必跑全量
+npm run verify                      # 推送共享分支/PR 快速门禁：单测 + 契约 + 目录 + 技能 + 发布边界
+npm run verify:browser              # 浏览器冒烟（需要 Chrome；按需/发版前执行）
 npm test
 space lint --project examples/two-level/project.json
 space build --project examples/two-level/project.json
@@ -44,7 +46,8 @@ node src/checks/white-model.mjs examples/two-level/output/白模.html
 node src/checks/studio.mjs <project.json>   # 工作台视口取数冒烟（需已建索引）
 space store verify --project examples/two-level/project.json
 space capabilities --check
-npm run bench:index                 # 索引验收数字（五万图元）
+npm run bench                       # 重型基准汇总（仅明确指令或发版前独占执行）
+npm run bench:index                 # 索引验收数字（五万图元；仅明确指令或发版前执行）
 space graph sync --project <project.json>      # 从 data/ 刷新推导图投影
 space program check --project <project.json>   # 拆改/净空/动线检查
 space annotation list --project <project.json> --dataset <id>   # 确认清单与待确认项

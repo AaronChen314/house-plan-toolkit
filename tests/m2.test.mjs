@@ -3,17 +3,16 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import {spawnSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
+import {runCli} from '../src/cli/dispatch.mjs';
 import {runCapability} from '../src/capabilities/index.mjs';
 import {openStore} from '../src/store/index.mjs';
 import {projectFromFiles, readGraph} from '../src/store/graph.mjs';
 import {impactOf, planStale} from '../src/domain/graph.mjs';
 import {sqliteAvailable} from '../src/indexer/index.mjs';
 
-const BIN = fileURLToPath(new URL('../bin/space.mjs', import.meta.url));
 const EXAMPLE = fileURLToPath(new URL('../examples/two-level/project.json', import.meta.url));
-const space = (...args) => spawnSync(process.execPath, [BIN, ...args], {encoding: 'utf8'});
+const space = (...args) => runCli(args);
 const sqlite = await sqliteAvailable();
 
 const SOURCE_A = {
@@ -126,56 +125,56 @@ test('M2 复制：fork 只记录来源，原方案变化不影响副本', {skip:
   assert.ok(!impact.affected.some(a => a.id === 'copy'), '复制边不传播失效');
 });
 
-test('M2 CLI：dataset / design / graph / program 子命令可用', {skip: !sqlite && 'node:sqlite 不可用'}, () => {
+test('M2 CLI：dataset / design / graph / program 子命令可用', {skip: !sqlite && 'node:sqlite 不可用'}, async () => {
   const {dir, file} = tempProject();
   const run = (...args) => space(...args, '--project', file);
 
-  const build = run('dataset', 'build', '--source', 'output/cad/source-a.json', '--id', 'd1', '--confirm');
+  const build = await run('dataset', 'build', '--source', 'output/cad/source-a.json', '--id', 'd1', '--confirm');
   assert.equal(build.status, 0, build.stdout + build.stderr);
   assert.match(build.stdout, /预览假设/);
   assert.ok(fs.existsSync(path.join(dir, 'data/datasets/d1/dataset.json')));
 
-  const noConfirm = run('dataset', 'build', '--source', 'output/cad/source-a.json', '--id', 'd9');
+  const noConfirm = await run('dataset', 'build', '--source', 'output/cad/source-a.json', '--id', 'd9');
   assert.equal(noConfirm.status, 1, '不带 --confirm 必须被拒');
   assert.match(noConfirm.stderr, /confirm|确认/);
 
-  assert.equal(run('design', 'create', '--scheme', 'a', '--dataset', 'd1').status, 0);
-  assert.equal(run('design', 'version', '--scheme', 'a', '--note', 'v2').status, 0);
-  assert.equal(run('design', 'confirm', '--scheme', 'a', '--seq', '1').status, 0);
-  assert.equal(run('design', 'confirm', '--scheme', 'a', '--seq', '2').status, 0);
+  assert.equal((await run('design', 'create', '--scheme', 'a', '--dataset', 'd1')).status, 0);
+  assert.equal((await run('design', 'version', '--scheme', 'a', '--note', 'v2')).status, 0);
+  assert.equal((await run('design', 'confirm', '--scheme', 'a', '--seq', '1')).status, 0);
+  assert.equal((await run('design', 'confirm', '--scheme', 'a', '--seq', '2')).status, 0);
 
-  const sync = run('graph', 'sync');
+  const sync = await run('graph', 'sync');
   assert.equal(sync.status, 0, sync.stdout + sync.stderr);
   assert.match(sync.stdout, /节点/);
 
-  const show = run('graph', 'show');
+  const show = await run('graph', 'show');
   assert.equal(show.status, 0, show.stderr);
   assert.match(show.stdout, /d1/);
   assert.match(show.stdout, /a\tdesign/);
 
-  const preview = run('graph', 'stale', '--node', 'd1');
+  const preview = await run('graph', 'stale', '--node', 'd1');
   assert.equal(preview.status, 0, preview.stderr);
   assert.match(preview.stdout, /待复核：a/);
   assert.match(preview.stdout, /只刷新了索引投影/);
 
-  assert.equal(run('design', 'stale', '--scheme', 'a', '--seq', '2').status, 0);
-  const again = run('graph', 'stale', '--node', 'd1');
+  assert.equal((await run('design', 'stale', '--scheme', 'a', '--seq', '2')).status, 0);
+  const again = await run('graph', 'stale', '--node', 'd1');
   assert.match(again.stdout, /已是待复核|没有需要标待复核/, '已标过的不重复标');
 
-  const diff = run('dataset', 'diff', '--a', 'd1', '--b', 'd1');
+  const diff = await run('dataset', 'diff', '--a', 'd1', '--b', 'd1');
   assert.equal(diff.status, 0, diff.stderr);
   assert.match(diff.stdout, /\+0 -0 ~0/);
 
-  const correct = run('dataset', 'correct', '--dataset', 'd1', '--source', 'output/cad/source-c.json');
+  const correct = await run('dataset', 'correct', '--dataset', 'd1', '--source', 'output/cad/source-c.json');
   assert.equal(correct.status, 0, correct.stderr);
   assert.match(correct.stdout, /只读预演/);
 
   // 真实合成示例：拆改/净空/动线检查不误报
-  const program = space('program', 'check', '--project', EXAMPLE);
+  const program = await space('program', 'check', '--project', EXAMPLE);
   assert.equal(program.status, 0, program.stdout + program.stderr);
   assert.match(program.stdout, /没有发现问题/);
 
-  const bad = run('dataset', 'nope');
+  const bad = await run('dataset', 'nope');
   assert.equal(bad.status, 1);
 });
 

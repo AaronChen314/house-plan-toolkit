@@ -18,9 +18,9 @@
 ## 发版前必须全绿
 
 ```sh
-npm run verify          # 232 项测试 + 契约 + 目录 + 技能包 + 发布边界
+npm run verify          # 全量单测 + 契约 + 目录 + 技能包 + 发布边界
 npm run verify:browser  # 白模 + 工作台冒烟（需要 Chrome）
-npm run bench:index     # 索引验收数字，未达标退出码 1
+npm run bench           # 重型性能基准汇总（仅发版前或明确指令时独占执行），未达标退出码 1
 git status              # 工作区必须干净
 ```
 

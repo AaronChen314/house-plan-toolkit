@@ -3,8 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import {spawnSync} from 'node:child_process';
-import {fileURLToPath} from 'node:url';
+import {runCli} from '../src/cli/dispatch.mjs';
 import {
   GLOBAL_INDEX_SCHEMA, FORBIDDEN_FIELDS, globalRecord, validateGlobalRecord, normalizeQuery
 } from '../src/contracts/index.mjs';
@@ -13,9 +12,8 @@ import {closeGlobal, globalIndexFile, listGlobal, statGlobal, syncGlobal} from '
 import {sqliteAvailable} from '../src/indexer/index.mjs';
 import {buildIndex} from '../src/indexer/index.mjs';
 
-const BIN = fileURLToPath(new URL('../bin/space.mjs', import.meta.url));
 const sqlite = await sqliteAvailable();
-const space = (env, ...args) => spawnSync(process.execPath, [BIN, ...args], {encoding: 'utf8', env: {...process.env, ...env}});
+const space = (env, ...args) => runCli(args, {env});
 
 const record = (over = {}) => globalRecord({
   projectId: 'demo', name: '示例', path: path.join('demo-project'), toolkit: '0.6.0',
@@ -107,25 +105,29 @@ test('CLI：index global sync / list / stat', {skip: !sqlite && 'node:sqlite 不
   const dbFile = path.join(dir, 'global.sqlite');
   fs.writeFileSync(projectFile, JSON.stringify({schema: 'space-project/v1', id: 'cli-demo', name: 'CLI 示例', output: 'output'}));
 
-  const statEmpty = space({SPACE_GLOBAL_INDEX: dbFile}, 'index', 'global', 'stat');
-  assert.equal(statEmpty.status, 0, statEmpty.stderr);
-  assert.match(statEmpty.stdout, /全局索引不可用|0 个项目/);
+  try {
+    const statEmpty = await space({SPACE_GLOBAL_INDEX: dbFile}, 'index', 'global', 'stat');
+    assert.equal(statEmpty.status, 0, statEmpty.stderr);
+    assert.match(statEmpty.stdout, /全局索引不可用|0 个项目/);
 
-  const sync = space({SPACE_GLOBAL_INDEX: dbFile}, 'index', 'global', 'sync', '--project', projectFile);
-  assert.equal(sync.status, 0, sync.stderr);
-  assert.match(sync.stdout, /已同步到全局索引：cli-demo/);
-  assert.match(sync.stdout, /不含几何/);
+    const sync = await space({SPACE_GLOBAL_INDEX: dbFile}, 'index', 'global', 'sync', '--project', projectFile);
+    assert.equal(sync.status, 0, sync.stderr);
+    assert.match(sync.stdout, /已同步到全局索引：cli-demo/);
+    assert.match(sync.stdout, /不含几何/);
 
-  const list = space({SPACE_GLOBAL_INDEX: dbFile}, 'index', 'global', 'list');
-  assert.equal(list.status, 0, list.stderr);
-  assert.match(list.stdout, /cli-demo/);
-  assert.match(list.stdout, /CLI 示例/);
+    const list = await space({SPACE_GLOBAL_INDEX: dbFile}, 'index', 'global', 'list');
+    assert.equal(list.status, 0, list.stderr);
+    assert.match(list.stdout, /cli-demo/);
+    assert.match(list.stdout, /CLI 示例/);
 
-  const stat = space({SPACE_GLOBAL_INDEX: dbFile}, 'index', 'global', 'stat');
-  assert.match(stat.stdout, /1 个项目/);
+    const stat = await space({SPACE_GLOBAL_INDEX: dbFile}, 'index', 'global', 'stat');
+    assert.match(stat.stdout, /1 个项目/);
 
-  // list 不需要 --project
-  const noProject = space({SPACE_GLOBAL_INDEX: dbFile}, 'index', 'global', 'list', '--json');
-  assert.equal(noProject.status, 0, noProject.stderr);
-  assert.equal(JSON.parse(noProject.stdout).rows[0].projectId, 'cli-demo');
+    // list 不需要 --project
+    const noProject = await space({SPACE_GLOBAL_INDEX: dbFile}, 'index', 'global', 'list', '--json');
+    assert.equal(noProject.status, 0, noProject.stderr);
+    assert.equal(JSON.parse(noProject.stdout).rows[0].projectId, 'cli-demo');
+  } finally {
+    closeGlobal();
+  }
 });

@@ -17,10 +17,7 @@ import {cameraPoseOf} from '../src/studio/app/views/stage3d/singleton.js';
 import {floorBoundsOf, furnitureOriginOf, drawPlanLayer} from '../src/studio/app/views/plan2d/draw.js';
 import {runCapability} from '../src/capabilities/index.mjs';
 import {startStudio} from '../src/server/studio.mjs';
-import {execFileSync} from 'node:child_process';
-import {fileURLToPath} from 'node:url';
-
-const SPACE_BIN = fileURLToPath(new URL('../bin/space.mjs', import.meta.url));
+import {runCli} from '../src/cli/dispatch.mjs';
 
 function makeTmpProject(id = 'fixes-demo') {
   const base = fs.mkdtempSync(path.join(os.tmpdir(), 'hpt-fixes-'));
@@ -327,12 +324,13 @@ test('缺陷 3: program check 细分门类型阈值（淋浴门 650 不阻断）
   assert.equal(exempted.issues[0].severity, 'warning');
 });
 
-test('缺陷 1: space index rebuild 自动发现 output/cad/source/source.json', () => {
+test('缺陷 1: space index rebuild 自动发现 output/cad/source/source.json', async () => {
   const {base, dir, projectFile} = makeTmpProject('idx-discover');
   try {
     const {source} = sampleSourceAndComponents();
     fs.writeFileSync(path.join(dir, 'output/cad/source/source.json'), JSON.stringify(source));
-    const stdout = execFileSync(process.execPath, [SPACE_BIN, 'index', 'rebuild', '--project', projectFile, '--json'], {encoding: 'utf8'});
+    const {status, stdout, stderr} = await runCli(['index', 'rebuild', '--project', projectFile, '--json']);
+    assert.equal(status, 0, stderr);
     const parsed = JSON.parse(stdout);
     assert.equal(parsed.source, 'output/cad/source/source.json');
     assert.ok(parsed.entities >= 10);

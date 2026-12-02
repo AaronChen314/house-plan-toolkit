@@ -199,8 +199,8 @@ test('快照 HTML：内嵌数据安全转义、无生成时间、确定性', () 
   const embedded = JSON.parse(hostile.split('<script type="application/json" id="space-snapshot">')[1].split('</script>')[0]);
   assert.equal(embedded.design.value.note, '</script><script>alert(1)</script>', '转义后 JSON 仍可还原');
 
-  // 体积上限：超过就直接拒绝，不交一个打不开的文件
-  assert.throws(() => snapshotHtml({model: {value: {blob: 'x'.repeat(MAX_SNAPSHOT_BYTES)}}}), /体积上限/);
+  // 体积上限：超过就直接拒绝，不交一个打不开的文件（传小上限避免单测分配 40MB 大字符串）。
+  assert.throws(() => snapshotHtml({model: {value: {blob: 'x'.repeat(1024)}}, maxBytes: 512}), /体积上限/);
 });
 
 test('导出交付包：条目都在包里、哈希与源一致、清单通过校验', async () => {
@@ -356,13 +356,17 @@ test('快照内容不同：没有 force 被拒，force 之后覆盖', async () =
 });
 
 test('快照超过体积上限：拒绝生成，不写半成品', async () => {
-  const {dir, file} = await tempProject();
-  const big = JSON.parse(fs.readFileSync(path.join(dir, MODEL_FILE), 'utf8'));
-  big.filler = 'x'.repeat(MAX_SNAPSHOT_BYTES);
-  fs.writeFileSync(path.join(dir, MODEL_FILE), JSON.stringify(big));
-  openStore(file).rebuild({op: 'test.big-model'});
+  const {file} = await tempProject();
+  const capDef = byId.get('deliver.snapshot');
+  const ctx = createContext(file);
 
-  await rejectsWith(run(file, 'deliver.snapshot', {scheme: 'a', seq: 1}), 'E_DATA_RULE', /体积上限/);
+  // 通过上下文注入小上限测试失败回滚，避免单测在磁盘写入 40MB 载荷；真实上限常量仍为 40MB。
+  assert.equal(MAX_SNAPSHOT_BYTES, 40 * 1024 * 1024);
+  await rejectsWith(
+    capDef.run({...ctx, store: ctx.store.scope(capDef.id), maxSnapshotBytes: 512}, {scheme: 'a', seq: 1}),
+    'E_DATA_RULE',
+    /体积上限/
+  );
   const store = openStore(file);
   assert.equal(store.exists(snapshotFile('a-001')), false);
   assert.equal(store.exists('output/snapshot/a-001.json'), false);

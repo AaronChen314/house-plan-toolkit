@@ -3,14 +3,12 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import {spawnSync} from 'node:child_process';
-import {fileURLToPath} from 'node:url';
+import {runCli} from '../src/cli/dispatch.mjs';
 import {runCapability} from '../src/capabilities/index.mjs';
 import {openStore} from '../src/store/index.mjs';
 import {validateManifest, docManifestFile} from '../src/contracts/documents.mjs';
 
-const BIN = fileURLToPath(new URL('../bin/space.mjs', import.meta.url));
-const space = (...args) => spawnSync(process.execPath, [BIN, ...args], {encoding: 'utf8'});
+const space = (...args) => runCli(args);
 const cap = (project, capability, params = {}) => runCapability({project, capability, params});
 
 const SOURCE = {
@@ -166,21 +164,21 @@ test('缺设计版本或数据集时给出可读错误', async () => {
 
 test('space doc render / check / list 可用', async () => {
   const {file} = await tempProject();
-  const render = space('doc', 'render', '--project', file, '--scheme', 'a', '--seq', '1');
+  const render = await space('doc', 'render', '--project', file, '--scheme', 'a', '--seq', '1');
   assert.equal(render.status, 0, render.stdout + render.stderr);
   assert.match(render.stdout, /拆改图 · a#001/);
   assert.match(render.stdout, /比例 1:(?:20|25|30|40|50|75|100)\b/);
 
-  const check = space('doc', 'check', '--project', file);
+  const check = await space('doc', 'check', '--project', file);
   assert.equal(check.status, 0, check.stderr);
   assert.match(check.stdout, /全部与输入一致/);
 
-  const listed = space('doc', 'list', '--project', file);
+  const listed = await space('doc', 'list', '--project', file);
   assert.equal(listed.status, 0, listed.stderr);
   assert.match(listed.stdout, /拆改图/);
   assert.match(listed.stdout, /水电图（只有契约与图层规范，未出图）/);
 
-  const bad = space('doc', 'render', '--project', file, '--scheme', 'ghost', '--seq', '1');
+  const bad = await space('doc', 'render', '--project', file, '--scheme', 'ghost', '--seq', '1');
   assert.equal(bad.status, 1);
   assert.match(bad.stderr, /设计版本不存在/);
 });

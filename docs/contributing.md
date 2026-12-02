@@ -52,17 +52,20 @@ space doctor                   # 逐项确认：Node / Python / 依赖 / 浏览�
 
 ## 验证
 
+按场景分层跑，**日常开发与提交不要求跑完整验证或重型 benchmark**：
+
 ```sh
-npm run verify        # 快速门禁：232 项测试 + 能力契约 + 目录规范 + 技能包 + 发布边界（约 10 秒）
-npm run verify:browser  # 浏览器冒烟：白模 + 工作台（需要 Chrome）
-npm run bench:index     # 索引验收数字（五万图元），未达标退出码 1
+node --test tests/store.test.mjs   # 1) 日常开发/本地提交：只跑改动相关的单测（最快）
+npm run verify                     # 2) 推共享分支/PR 门禁：单测 + 契约 + 目录 + 技能 + 发布边界（约 8 秒）
+npm run bench                      # 3) 重型性能基准汇总：仅在明确指令或发版前独占进程执行
+npm run verify:browser             # 4) 浏览器冒烟（需要 Chrome）：仅在明确指令或发版前执行
 ```
 
 单项：
 
 ```sh
-npm test                                   # 全量测试
-node --test tests/store.test.mjs           # 只跑一个文件（调试时最快）
+npm test                                   # 全量单测（不含 benchmark）
+npm run bench:index                        # 仅跑五万图元索引基准（仅明确指令或发版前）
 space lint --project examples/two-level/project.json
 space capabilities --check
 node src/checks/bundle.mjs <project.json> <包名>   # 交付包离线打开（需要该项目有数据集与设计版本）
@@ -79,7 +82,9 @@ node src/checks/bundle.mjs <project.json> <包名>   # 交付包离线打开（�
 7. **计划项不能带实现**，id 不得与已实现能力重名。
 8. **`verify:public` 只扫 git 跟踪的文件**。新增文件先 `git add` 才进检查——曾因此漏掉测试里的本机绝对路径。
 9. **测试用 `os.tmpdir()` 临时项目**，不要读写 `examples/`（并发用例会互相污染）。
-10. **性能断言分两处**：单测里宽松（只防退化成全表扫描），真实指标由 `npm run bench:index` 独占进程卡。
+10. **单元测试禁止包含 benchmark 与高耗时操作**：
+    - 平时写测试用例只验功能与边界正确性，**禁止在 `tests/*.test.mjs` 里加 `performance.now()` 耗时断言、大规模循环压测或几十 MB 超大载荷**；所有重型性能基准统一归拢到 `src/benchmarks/`（通过 `npm run bench` 统领），**只在收到明确指令或发版前才执行**，不进日常测试与提交流程。
+    - 禁止在单测里高频 `spawnSync` / `execFileSync` 拉起 CLI 子进程或重复创建重型脚手架；CLI 命令与参数测试优先使用同进程 `runCli`（`src/cli/dispatch.mjs`），二进制入口只保留极少量轻量冒烟。
 11. **`skills/*/references/` 是生成物**。改 `docs/` 里被 `skills/skills.json` 引用的文件后跑 `npm run skills:build`，不要手改 references。
 
 ## 分支模型（两人开发阶段）
@@ -110,10 +115,10 @@ feat/*  fix/*  ──合并──▶  develop  ──按需 PR（1 人 review）
 
 ## 提交前
 
-```sh
-npm run verify && npm run bench:index   # 全绿再提交
-```
+- **日常开发与本地提交**：跑改动相关的单测文件即可（`node --test tests/<相关>.test.mjs`），不需要每次跑完整测试或 benchmark。
+- **推送共享 `develop` / 发起 PR 前**：跑一次 `npm run verify`（快速门禁，不含 benchmark 与浏览器冒烟）。
+- **重型 benchmark（`npm run bench` / `npm run bench:index`）与浏览器冒烟（`npm run verify:browser`）**：只在收到明确指令或准备发版打 tag 时再执行。
 
 打版本、预发布 tag 与测试机安装见 [发版与测试流程](release.md)。
 
-`git config core.hooksPath .githooks` 可启用仓库自带的 pre-commit（只跑 `npm test`，约 6 秒）。
+`git config core.hooksPath .githooks` 可启用仓库自带的 pre-commit（只跑 `npm test`）与 pre-push（跑 `npm run verify`）。

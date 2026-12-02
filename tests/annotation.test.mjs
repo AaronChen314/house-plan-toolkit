@@ -4,13 +4,11 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import {spawnSync} from 'node:child_process';
-import {fileURLToPath} from 'node:url';
+import {runCli} from '../src/cli/dispatch.mjs';
 import {runCapability} from '../src/capabilities/index.mjs';
 import {openStore} from '../src/store/index.mjs';
 
-const BIN = fileURLToPath(new URL('../bin/space.mjs', import.meta.url));
-const space = (...args) => spawnSync(process.execPath, [BIN, ...args], {encoding: 'utf8', cwd: process.cwd()});
+const space = (...args) => runCli(args);
 
 const COMPONENTS = {
   schema: 'cad-components/v1',
@@ -270,23 +268,23 @@ test('CLI：annotation assign / mark / queue', async () => {
   const {dir, file, store} = await tempProject();
   const assignFile = path.join(dir, 'assign.json');
   fs.writeFileSync(assignFile, JSON.stringify({E1: 'wall', E2: 'wall'}));
-  const assigned = space('annotation', 'assign', '--project', file, '--dataset', 'd1', '--file', assignFile, '--actor', 'tester', '--basis', 'CAD 图元 H1–H2');
+  const assigned = await space('annotation', 'assign', '--project', file, '--dataset', 'd1', '--file', assignFile, '--actor', 'tester', '--basis', 'CAD 图元 H1–H2');
   assert.equal(assigned.status, 0, assigned.stderr + assigned.stdout);
   assert.match(assigned.stdout, /指派 2 个图元/);
   assert.equal(store.readJson('data/cad/components.json').assignments.E1.kind, 'wall');
 
   const markFile = path.join(dir, 'mark.json');
   fs.writeFileSync(markFile, JSON.stringify([{floor: 'ground', shape: {kind: 'rect', ring: [[0, 0], [900, 0], [900, 600], [0, 600]]}, note: '这块看不懂'}]));
-  const marked = space('annotation', 'mark', 'add', '--project', file, '--dataset', 'd1', '--file', markFile, '--actor', 'tester', '--basis', '图纸右上角');
+  const marked = await space('annotation', 'mark', 'add', '--project', file, '--dataset', 'd1', '--file', markFile, '--actor', 'tester', '--basis', '图纸右上角');
   assert.equal(marked.status, 0, marked.stderr + marked.stdout);
   assert.match(marked.stdout, /待处理 1 条/);
 
-  const queue = space('annotation', 'queue', '--project', file, '--dataset', 'd1', '--json');
+  const queue = await space('annotation', 'queue', '--project', file, '--dataset', 'd1', '--json');
   assert.equal(queue.status, 0, queue.stderr);
   const data = JSON.parse(queue.stdout);
   assert.equal(data.counts.marks, 1);
   assert.ok(data.items.some(i => i.markId === 'MK-1'));
 
-  const bad = space('annotation', 'queue', '--project', file);
+  const bad = await space('annotation', 'queue', '--project', file);
   assert.equal(bad.status, 1);
 });

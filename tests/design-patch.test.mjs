@@ -7,8 +7,8 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import {execFileSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
+import {runCli as dispatchRunCli} from '../src/cli/dispatch.mjs';
 import {runCapability} from '../src/capabilities/index.mjs';
 import {datasetFile, designFile, designVersionFile} from '../src/contracts/graph.mjs';
 import {validateDesign, validateDesignVersion} from '../src/contracts/datasets.mjs';
@@ -17,7 +17,6 @@ import {payloadHashData} from '../src/domain/design.mjs';
 import {openStore} from '../src/store/index.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
-const BIN = path.join(ROOT, 'bin/space.mjs');
 const SAMPLE_DIR = path.join(ROOT, 'examples/design-sample');
 
 const sha256Text = (text) => crypto.createHash('sha256').update(text, 'utf8').digest('hex');
@@ -36,11 +35,10 @@ async function cap(project, capability, params = {}) {
   return runCapability({project, capability, params});
 }
 
-function runCli(args, cwd = ROOT) {
-  return execFileSync(process.execPath, [BIN, ...args], {
-    cwd,
-    encoding: 'utf8'
-  });
+async function runCli(args) {
+  const r = await dispatchRunCli(args);
+  if (r.status !== 0) throw new Error(`CLI 失败 (${r.status}): ${r.stderr || r.stdout}`);
+  return r.stdout;
 }
 
 function makePayload(overrides = {}) {
@@ -393,7 +391,7 @@ test('design.rebase：dryRun 零写盘列出失效 H9；默认拒绝；dropRejec
   assert.equal(store.verify().ok, true);
 });
 
-test('CLI 端到端：space design patch / space design rebase --dry-run / space program check --scheme', () => {
+test('CLI 端到端：space design patch / space design rebase --dry-run / space program check --scheme', async () => {
   const {dir, file} = copySampleProject();
   const payloadFile = path.join(dir, 'patch-input.json');
   fs.writeFileSync(payloadFile, JSON.stringify(makePayload({
@@ -404,7 +402,7 @@ test('CLI 端到端：space design patch / space design rebase --dry-run / space
   }), null, 2));
 
   // 1) space design patch（工作目录外部路径 JSON）
-  const patchOut = JSON.parse(runCli([
+  const patchOut = JSON.parse(await runCli([
     'design', 'patch',
     '--project', file,
     '--scheme', 'scheme-a',
@@ -424,7 +422,7 @@ test('CLI 端到端：space design patch / space design rebase --dry-run / space
     ],
     rooms: [{id: 'R2', name: '开放客厅'}]
   }), null, 2));
-  const relPatchOut = JSON.parse(runCli([
+  const relPatchOut = JSON.parse(await runCli([
     'design', 'patch',
     '--project', file,
     '--scheme', 'scheme-a',
@@ -435,7 +433,7 @@ test('CLI 端到端：space design patch / space design rebase --dry-run / space
   assert.deepEqual(relPatchOut.data.uses, ['H8', 'H9']);
 
   // 2) space design rebase --dry-run
-  const rebaseOut = JSON.parse(runCli([
+  const rebaseOut = JSON.parse(await runCli([
     'design', 'rebase',
     '--project', file,
     '--scheme', 'scheme-a',
@@ -448,7 +446,7 @@ test('CLI 端到端：space design patch / space design rebase --dry-run / space
   assert.ok(rebaseOut.data.rejected.some(r => r.target === 'H9'));
 
   // 3) space program check --scheme --seq
-  const checkOut = JSON.parse(runCli([
+  const checkOut = JSON.parse(await runCli([
     'program', 'check',
     '--project', file,
     '--scheme', 'scheme-a',

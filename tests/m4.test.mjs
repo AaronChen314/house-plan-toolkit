@@ -3,14 +3,12 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import {spawnSync} from 'node:child_process';
-import {fileURLToPath} from 'node:url';
+import {runCli} from '../src/cli/dispatch.mjs';
 import {runCapability} from '../src/capabilities/index.mjs';
 import {openStore} from '../src/store/index.mjs';
 import {validateBundle, validateRender, validateSnapshot, bundleManifestFile, snapshotFile, isGenerated} from '../src/contracts/index.mjs';
 
-const BIN = fileURLToPath(new URL('../bin/space.mjs', import.meta.url));
-const space = (...args) => spawnSync(process.execPath, [BIN, ...args], {encoding: 'utf8'});
+const space = (...args) => runCli(args);
 const cap = (project, capability, params = {}) => runCapability({project, capability, params});
 
 const MODEL = {
@@ -129,20 +127,20 @@ test('M4 未实现图种：效果图只有契约', async () => {
 
 test('M4 CLI：render / bundle / deliver 可用', async () => {
   const {file} = await tempProject();
-  const render = space('render', 'colorplan', '--project', file, '--scheme', 'a', '--seq', '1');
+  const render = await space('render', 'colorplan', '--project', file, '--scheme', 'a', '--seq', '1');
   assert.equal(render.status, 0, render.stdout + render.stderr);
   assert.match(render.stdout, /彩平/);
 
-  space('doc', 'render', '--project', file, '--scheme', 'a', '--seq', '1');
-  const bundle = space('bundle', 'export', '--project', file, '--scheme', 'a', '--seq', '1', '--name', 'cli');
+  await space('doc', 'render', '--project', file, '--scheme', 'a', '--seq', '1');
+  const bundle = await space('bundle', 'export', '--project', file, '--scheme', 'a', '--seq', '1', '--name', 'cli');
   assert.equal(bundle.status, 0, bundle.stdout + bundle.stderr);
   assert.match(bundle.stdout, /output\/bundle\/cli\/manifest\.json/);
 
-  const snapshot = space('deliver', 'snapshot', '--project', file, '--scheme', 'a', '--seq', '1', '--name', 'cli');
+  const snapshot = await space('deliver', 'snapshot', '--project', file, '--scheme', 'a', '--seq', '1', '--name', 'cli');
   assert.equal(snapshot.status, 0, snapshot.stdout + snapshot.stderr);
   assert.match(snapshot.stdout, /output\/snapshot\/cli\.html/);
 
-  const bad = space('render', 'interior', '--project', file);
+  const bad = await space('render', 'interior', '--project', file);
   assert.equal(bad.status, 1);
   assert.match(bad.stderr, /只有契约/);
 });
