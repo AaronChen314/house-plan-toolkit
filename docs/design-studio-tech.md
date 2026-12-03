@@ -1,9 +1,9 @@
-# 设计工作台：前端、多模态视口与 CLI 协同技术方案（v2）
+# 设计工作台：前端、多模态视口、薄 BFF 与 CLI 协同技术架构（v3 · 现行基线）
 
-配套：[产品与交互架构方案](design-studio.md)、[本地工作台现状](studio.md)、[标注画布技术方案](annotation-canvas-tech.md)、[架构设计](architecture.md)、[契约与存储](storage.md)、[开发与调试](contributing.md)。
-实现：[`src/studio/app/`](../src/studio/app/)、[`src/server/studio/`](../src/server/studio/)，浏览器端到端冒烟：[`src/checks/studio.mjs`](../src/checks/studio.mjs)。
+配套：[产品与交互架构方案](design-studio.md)、[本地工作台说明](studio.md)、[标注画布技术方案](annotation-canvas-tech.md)、[系统总架构](architecture.md)、[契约与存储](storage.md)、[架构收敛记录](studio-refactor.md)、[开发与调试](contributing.md)。
+实现：[`src/studio/app/`](../src/studio/app/)、[`src/server/studio/`](../src/server/studio/)，静态架构守卫：[`tests/studio-arch.test.mjs`](../tests/studio-arch.test.mjs)，端到端冒烟：[`src/checks/studio.mjs`](../src/checks/studio.mjs)。
 
-> 状态：**M7 / M7.5 已落地**。文中列出的 `space-design-payload/v1`、`design.patch`、`design.rebase`、`/api/designs`、`/api/diff`、`/api/stream` 均已实现并通过冒烟（见 §7 与 §12）；双 2D 画布收敛、纯 JS `controller` 抽离、服务端四模块拆平与首屏分包见 **[Studio 架构收敛与重构方案](studio-refactor.md)**。
+> 状态：**M7 / M7.5 现行架构基线**。五区光桌、纯 JS `core/controller` 控制器、共享 `canvas2d` 渲染底座、esbuild 按需分包懒加载 Three.js（首屏 `/app.js` 350 KB）、服务端五模块薄 BFF（单项目共享 SSE `StreamHub` + 按事件 `seq` 快照缓存）以及零豁免静态架构守卫均已落地全绿。
 
 ---
 
@@ -11,13 +11,13 @@
 
 | 决策域 | 结论 | 工程理由 |
 |---|---|---|
-| **前端技术栈** | 沿用 `preact` + `esbuild` 启动时内存打包 + 仓库已内置的 `three@^0.170.0`；**不引入任何新框架或状态/路由/WebSocket 库** | 保持零额外构建步骤、离线自包含；`three` 已在 `package.json` 依赖中服务白模视图，直接复用即可 |
-| **目录分层** | `core`（传输/流/路由/状态/草稿/命令）→ `shell`（五区光桌骨架）→ `modes`（三阶工作模式）→ `views`（五大视口模态） | 面板不直接 `fetch`，视口纯渲染不调能力，彻底防止长成几千行的巨型组件 |
-| **状态模型** | **四档分离**：路由态 / 远端权威快照 / 本地工作草稿 / CLI 实时运行态（`runtime`） | 把外部 CLI 的高频进度脉冲与用户的本地编辑草稿物理隔离，互不冲刷 |
-| **CLI 实时协同** | 原生 HTTP `GET /api/stream`（Server-Sent Events）+ `store.jobProgress` 派生心跳 | Node `node:http` 原生支持 SSE，无需第三方包；复用 `src/contracts/transport.mjs` 已有的 `space-job/v1` 与 `.space/events.jsonl` |
-| **写入通道** | **100% 走 `POST /api/run`** 调已注册能力；严禁新增专用写端点 | 保证 Studio 能做的每一件事 CLI / Agent 都能用完全相同的契约复现 |
-| **多模态同源** | 服务端/领域层唯一 `mergeDesign(baseModel, payload)` 产出合并模型，2D/3D/对比视口同源消费 | 严禁前端私自拼接预览几何，严禁把合并模型落 `output/` 再反读（守住 `assertSourceNotGenerated` 红线） |
-| **三维生命周期** | 全局唯一 `WebGLRenderer` 实例（Singleton Stage Host） | 满足 `docs/studio.md`「单页最多一个 3D 舞台实例」硬约束；切分屏时 DOM 挂载迁移，切离时挂起帧循环并按需释放 |
+| **前端技术栈与分包** | `preact` + `esbuild` 启动时代码分割（`splitting: true`）+ 内置 `three@^0.170.0`；**不引入任何新框架或状态/路由/WebSocket 库** | 首屏 `/app.js` 仅加载约 350 KB 核心代码，Three.js（约 1.1 MB）打入独立 chunk 仅在切入 `三维 / 二三维` 时按需动态加载；`--watch` 支持增量热重载 |
+| **前端单向分层** | `core/`（零 DOM 纯 JS 内核）→ `shell/` + `modes/`（五区外壳与三阶编排）→ `canvas2d/` + `views/` + `canvas/`（纯受控图形视口） | 副作用全部收拢进 `core/controller.js`；视口零 `fetch`、零写盘；`Baseline` 右抽屉通过 Portal 汇入全局唯一 `InspectorPane`，彻底消除双右栏套娃 |
+| **边界归一化与反过度防御** | **边界一次解析，内部直取字段快速失败（Fail-Fast）**；锁定 6 类内部唯一标准数据形状 | 消除内部多别名猜测（如 `data ?? payload`）与包裹纯函数的静默裸 `catch {}`，由 `tests/studio-arch.test.mjs` 零豁免静态拦截 |
+| **状态模型** | **四档分离**：路由态 `route` / 远端权威快照 `remote` / 本地工作草稿 `draft` / 终端协同流态 `runtime`（派生逻辑拆入独立 `selectors.js`） | 把外部 CLI 的高频进度脉冲与用户的本地编辑草稿物理隔离，互不冲刷 |
+| **服务端薄 BFF** | `src/server/studio/` 五职责模块（`index / shared / read-model / read-geometry / stream-hub`） | 单项目共享 1 套 `fs.watch` 向多标签页扇出 SSE；读模型按 `(projectDir, seq, registryStamp)` 缓存避免重复算哈希 |
+| **唯一写入与错误穿透** | **100% 走 `POST /api/run`** 调已注册能力；异常原样透传结构化 `{code, error, message, details, logs}`，门禁附结构化 `blocker.reason` | 保证 Studio 与 CLI / Agent 完全同源；前端经 `core/copy.js` 按错误码查表展示白话，无需正则抠报错字符串 |
+| **多模态同源与单 WebGL** | 服务端与前端草稿共用 `src/domain/design.mjs` 纯函数 `mergeDesign`；全局唯一 `WebGLRenderer` 实例（`stage3d/singleton.js`） | 严守生成物不反读红线；`三维 ↔ 二三维分屏` 跨容器搬运同一 WebGL `<canvas>`，切回纯 2D 时挂起帧循环 |
 
 ---
 
@@ -25,9 +25,9 @@
 
 | # | 现状事实 | 代码位置 | 对本方案的直接约束 |
 |---|---|---|---|
-| 1 | `startStudio` 在启动时用 esbuild 将 `src/studio/app/main.jsx` 打包为内存 ESM，仅绑定 `127.0.0.1` | `src/server/studio.mjs` | 新模块包括 `three` 子模块均由 esbuild 统一打包；注意控制首屏体积或按需初始化 3D 场景 |
-| 2 | `three@0.170.0` 已在 `dependencies` 中，且已有完整白模构建、剖低、爆炸、漫游与 CC0 GLB 家具加载逻辑 | `package.json`、`src/viewers/white-model/viewer.js` | 版本级 3D 白模可直接抽离复用白模几何构建纯逻辑，无需新引依赖，但必须改成接收内存模型而非读 DOM `<script>` |
-| 3 | 现有标注画布已拆为 8 个清晰模块（`camera/render-canvas/overlay/properties/queue/layers/shortcuts/api`） | `src/studio/app/canvas/` | 「① 数据基线」模式直接复用现有 `canvas/`、`ConfirmPanel` 与 `IndexPanel`；2D 设计平面沿用同一套毫米相机约定 |
+| 1 | `startStudio` 用 esbuild 将 `src/studio/app/main.jsx` 分包构建至 `src/studio/__dist__`（ESM + chunks），仅绑定 `127.0.0.1` | `src/server/studio/index.mjs` | 3D 视口经 `import()` 动态分包，保持首屏 `< 500 KB`；`--watch` 下通过 `esbuild.context` 增量重编并广播 `event: reload` |
+| 2 | `three@0.170.0` 已内置，白模几何构建纯逻辑独立于 `scene-builder.mjs` | `src/viewers/white-model/scene-builder.mjs` | 版本级 3D 白模直接消费内存合并模型（保留墙/拆除幽灵墙/新建墙分色），不读写 DOM `<script>` |
+| 3 | 二维底图、CAD 折线、房间标签与毫米相机已收敛为共享 `canvas2d/` 内核 | `src/studio/app/canvas2d/`、`src/studio/app/canvas/` | 原始房况标注画布（`canvas/`）与方案设计平面/对比视口（`views/plan2d/`、`compare/`）共用同一套毫米相机与底层绘制函数 |
 | 4 | 领域层 `src/domain/**` 严禁引入 `node:*`、`fs`、`process`，静态扫描卡死 | `tests/store.test.mjs` | 前端可直接安全 `import` `src/domain/**` 中的吸附、多边形面积（`ringArea`）、拆改分类与 `mergeDesign` |
 | 5 | `src/` 与 `bin/` 严禁出现绕过 `src/store/` 的 `writeFileSync / appendFileSync / createWriteStream` | `tests/store.test.mjs`、`src/store/atomic.mjs` | CLI 作业进度心跳若需落 `.space/jobs/`，**必须封装在 `src/store/` 内**，绝不在能力或 CLI 命令里裸调 `fs` |
 | 6 | 每次数据或产物写入都会追加 `.space/events.jsonl`（含单调递增 `seq`、`op`、`path`、`sha256`、`actor`）并受 `.space/write.lock` 串行保护 | `src/store/events.mjs`、`src/store/index.mjs` | Studio 服务端只需监听 `.space/` 目录变更并增量读取 `events.jsonl` 尾部，即可实时捕获外部 CLI / Agent 的一切写入 |
@@ -40,69 +40,241 @@
 
 ---
 
-## 2. 前端目录与模块分层
+## 2. 全局架构图与前后端模块目录
 
-```
-src/studio/app/
-  main.jsx                      应用入口：组装 Store、SSE 监听与五区外壳
-  core/
-    transport.js                getJson / runCapabilityFetch / 统一错误结构归一化
-    stream.js                   EventSource('/api/stream') 连接管理、断线重连、事件分发与 Follow CLI 协调
-    route.js                    Hash 路由：#/:mode/:target...（支持深链直达任意模式/方案/版本/模态/构件）
-    store.js                    四档状态 Reducer + 纯函数 Selectors（~50 行轻量订阅）
-    draft.js                    工作草稿管理、50 步快照撤销栈、三元基准锁校验、规范化哈希判重
-    commands.js                 声明式动作表：UI 动作 → 能力 ID → 参数构造 → 依据要求 → 等价 CLI 命令生成
-    locate.js                   跨模态定位：handle / roomId / issue / cameraId → 2D 包围盒 & 3D 目标视点
-  shell/
-    AppShell.jsx                五区光桌网格骨架（顶栏 + 左轨 + 舞台区 + 右检视器 + 底栏协同坞）
-    TopModeBar.jsx              三阶工作模式切换（① 数据基线 / ② 方案设计 / ③ 成果交付）+ Follow CLI + 主动作
-    LineageRail.jsx             左轨：绑定数据集卡、多方案与版本谱系树、固定机位与图种清单
-    InspectorPane.jsx           右栏：顶部「下一步指引条」+ 三页签（属性与依据 / 核查与确认 / 变更与 CLI）
-    CliDock.jsx                 底栏：常驻实时进度脉冲条 + 可上拉展开的作业流/日志/中间产物预览抽屉
-  modes/
-    BaselineMode.jsx            ① 数据基线模式：整合现有 canvas/（标注画布）、确认清单、几何索引与 d1↔d2 对比
-    DesignMode.jsx              ② 方案设计模式：驱动中央多模态舞台、精调工具胶囊与草稿生命周期
-    DeliverMode.jsx             ③ 成果交付模式：三关交付门禁看板、全套图册复核、离线包与快照签发
-  views/
-    ViewportHost.jsx            统一视口宿主：管理五大模态切换与全局唯一 WebGL 实例挂载/回收
-    shared/
-      pick.js                   与标注画布共用的拾取内核（像素容差、3 秒循环候选、框选求交）
-      rulers.jsx                毫米级自适应顶部/左侧标尺、比例尺与指北针组件
-    plan2d/
-      Plan2DView.jsx            2D 平面组装（图层胶囊、浮动精调工具条、保存胶囊）
-      draw.js                   L0 底图 Canvas + L1 空间构件/拆改/家具/动线净宽 Canvas 绘制
-      overlay.jsx               L2 SVG 交互层：悬停光带、选中手柄、问题红环、门弧穿透、机位视锥、CLI 脉冲环
-    stage3d/
-      singleton.js              全局唯一 WebGLRenderer + Scene + OrbitControls 池化与 DOM 迁移守卫
-      white-builder.js          从 viewers/white-model 提炼的纯模型网格构建器（支持保留/拆除幽灵框/新建墙分色）
-      Stage3DView.jsx           3D 视图控制条（1.2m 剖低 / 全高 / 多层爆炸 / 1.6m 漫游 / 剖切 / 白模↔深化GLB）
-    split/
-      SplitSyncView.jsx         左 Plan2D + 右 Stage3D 同屏双栏（共享选中态、悬停高亮与机位拖拽）
-    compare/
-      CompareView.jsx           跨版/跨方案比选：同步双相机并排 | 红青差集叠图 + 下方空间面积/工程量得失表
-    gallery/
-      SheetViewer.jsx           确定性施工图 SVG 预览器（按 LAYERS 独立开关图层、缩放、溯源输入哈希链）
-      GeometryLockView.jsx      表现图画廊 +「几何锁」核验器（白模固定机位底图 vs 效果图：左右卷帘 / 叠透 / 闪烁）
-  canvas/                       保留现有标注画布模块，作为 BaselineMode 默认主视图并共享 camera/snapping
-  styles.css                    Drafting Lighttable 设计变量体系、等宽数字排版与高对比图面样式
+### 2.1 Studio 前后端全局分层与单向依赖图
+
+```mermaid
+flowchart TB
+  subgraph UI ["前端交互与编排层 (src/studio/app/{shell,modes}/)"]
+    SH["shell/AppShell.jsx · 五区光桌网格骨架"]
+    BARS["TopModeBar · LineageRail · CliDock · RebaseModal"]
+    INSP["InspectorPane + inspector/{OverviewTab,ChecksAndChangesTabs}"]
+    MODES["modes/{BaselineMode,DesignMode,DeliverMode} + baseline/{SurveyChecklist,GeometryIndex}"]
+  end
+
+  subgraph VIEW ["受控视口与图形内核层 (零 fetch · 零写盘)"]
+    VHOST["views/ViewportHost.jsx · 五模态切换与懒加载宿主"]
+    C2D["canvas2d/ · PlanCanvas + camera + payload-ops + layers/{underlay,cad-entities,room-labels}"]
+    P2D["views/plan2d/ · Plan2DView + PlanToolbar + use-plan-layers + draw + overlay"]
+    CAN["canvas/ · editor + use-canvas-resources + toolbar + overlay (原始房况标注)"]
+    S3D["views/stage3d/ + split/ · 动态分包懒加载 Three.js 单例 WebGL"]
+    CMP["views/compare/ + gallery/ · CompareView · SheetViewer · GeometryLockView"]
+  end
+
+  subgraph CORE ["前端纯 JS 内核层 (src/studio/app/core/ · 零 JSX/DOM)"]
+    CTRL["controller.js · 路由预取 · 竞态取消 · 动作编排"]
+    STORE["store.js + selectors.js · 四档状态与纯派生选择器"]
+    CMD["commands.js + draft.js + copy.js · 声明式命令 · 三元锁草稿 · 白话字典"]
+    NET["transport.js + stream.js + route.js + locate.js · 唯一 HTTP/SSE/Hash 通道"]
+  end
+
+  subgraph BFF ["服务端薄 BFF 层 (src/server/studio/)"]
+    B_IDX["index.mjs · HTTP 路由 · esbuild 分包与 --watch 热重载"]
+    B_MOD["read-model.mjs · 谱系/合模/门禁只读聚合 (按 seq 缓存)"]
+    B_GEO["read-geometry.mjs · SQLite R-tree 视口分页取图元"]
+    B_HUB["stream-hub.mjs · 单项目共享 fs.watch 与 SSE 扇出广播"]
+    B_SH["shared.mjs · 路径守卫 · 结构化 SpaceError 直透 · 100% POST /api/run"]
+  end
+
+  subgraph LOWER ["跨宿主共享底层 (L0 契约 — L3 能力)"]
+    DOM["L1 src/domain/ + L0 src/contracts/ · mergeDesign · diffDesign · snapping · checks"]
+    CAP["L3 src/capabilities/ + L2 src/store/ + src/indexer/ · 唯一写入口与事件流"]
+  end
+
+  SH --> BARS & INSP & MODES
+  MODES --> VHOST & CAN
+  CAN -.->|"createPortal 注入右栏插槽"| INSP
+  VHOST --> P2D & CMP
+  VHOST -.->|"dynamic import() 按需加载"| S3D
+  P2D & CMP --> C2D
+  CAN --> C2D
+  SH & MODES & INSP --> CTRL & STORE & CMD
+  CTRL --> STORE & CMD & NET
+  C2D & P2D & S3D & CTRL --> DOM
+  NET --> B_IDX & B_MOD & B_GEO & B_HUB & B_SH
+  B_IDX --> B_MOD & B_GEO & B_HUB & B_SH
+  B_MOD & B_GEO --> DOM & CAP
+  B_SH --> CAP
 ```
 
-**分层铁律（纳入代码评审检查表）**：
-1. `views/**` 纯粹消费归一化 Props 与回调，**严禁调用 `fetch`、严禁读写 `localStorage`、严禁拼接能力参数**。
-2. 几何求交、多边形面积（`ringArea`）、标高解析（`resolveLevels`）、方案合并（`mergeDesign`）、差异计算（`diffDesign`）**一律 `import` 自 `src/domain/**`**。
-3. 同一时刻 DOM 中最多存在一个 `<canvas data-webgl="stage3d">`；`ViewportHost` 在 `3D` 与 `2D·3D` 间切换时移动宿主节点，切到纯 `2D / 对比 / 图册` 时停止 `requestAnimationFrame` 循环。
-4. **界面文案去术语化与防挤压纪律**：`dataset / d1 / stale / rebase / uses / sha256 / G1–G4` 仅保留在契约、状态与「命令与底层记录」折叠区，主界面统一经文案字典映射为设计师白话（「原始房况 / 第 N 稿 / 底图有变·待核对 / 套用新底图」）；侧栏列表项严禁单行强塞 3 个以上胶囊导致省略号截断，统一采用上下双行留白结构与手风琴单方案聚焦展开。
+### 2.2 五区光桌布局、Portal 右栏归一与 2D/3D 视口装配图
+
+```mermaid
+flowchart LR
+  subgraph SHELL ["AppShell 五区固定光桌"]
+    Z_TOP["顶栏 TopModeBar · 三阶切换 · 跟随终端 · 主动作"]
+    Z_LEFT["左轨 LineageRail · 底图卡 · 方案手风琴 · 视角与图册"]
+    Z_MAIN["中央舞台区 Stage · 全出血视口容器"]
+    Z_RIGHT["右检视栏 InspectorPane (全局唯一 332px)"]
+    Z_BOT["底栏 CliDock (全局唯一 40px) · SSE 进度与产物胶囊"]
+  end
+
+  subgraph STAGE2D ["共享 2D 渲染底座 (canvas2d/ + views/shared/)"]
+    PC["PlanCanvas.jsx · ResizeObserver + L0/L1 双层 Canvas 宿主"]
+    LY["layers/{underlay,cad-entities,room-labels} + camera.js + pick.js + rulers.jsx"]
+  end
+
+  subgraph STAGE3D ["按需分包 3D 内核 (chunk 懒加载)"]
+    SGL["stage3d/singleton.js · 全局唯一 WebGLRenderer 实例池"]
+    SCB["viewers/white-model/scene-builder.mjs · 保留/拆除幽灵/新建墙网格"]
+  end
+
+  Z_MAIN -->|"原始房况 · 标注画布"| ED["canvas/editor.jsx"]
+  ED ==>|"Portal #studio-baseline-inspector-slot"| Z_RIGHT
+  ED --> LY
+
+  Z_MAIN -->|"方案设计 · 2D 平面 / 双稿对比"| P2["Plan2DView / CompareView"]
+  P2 --> PC --> LY
+
+  Z_MAIN -.->|"方案设计 · 三维 / 二三维分屏 (动态分包)"| P3["Stage3DView / SplitSyncView"]
+  P3 --> SGL --> SCB
+  P3 --> PC
+
+  Z_MAIN -->|"方案设计 · 图纸与效果图"| GAL["SheetViewer (SVG) / GeometryLockView (卷帘)"]
+```
+
+### 2.3 现行目录结构（单文件全部 `< 550` 行）
+
+```text
+src/server/
+  studio.mjs                      2 行兼容入口，重导出 startStudio
+  studio/
+    index.mjs                     HTTP 路由分发、esbuild 分包构建（__dist__）与 --watch 热重载
+    shared.mjs                    项目路径守卫、参数解析、POST /api/run 唯一写转发与结构化错误透传
+    read-model.mjs                /api/designs、/api/design、/api/model、/api/diff 只读聚合与按 seq 读缓存
+    read-geometry.mjs             /api/index、/api/geometry 基于 SQLite R-tree 的视口包围盒分页取图元
+    stream-hub.mjs                /api/stream 单项目共享 fs.watch 监听器、断线补发与多客户端 SSE 扇出
+
+src/studio/
+  styles.css                      Drafting Lighttable 设计变量体系、五区网格与高对比图面样式
+  app/
+    main.jsx                      应用入口：创建 store + controller + SSE 连接并挂载 AppShell
+    core/                         纯 JS 内核层（零 Preact/JSX/DOM 依赖，可在 Node 单测直接运行）
+      controller.js               路由驱动并行预取（含 compare 双模型）、AbortController 防竞态、commands 动作编排
+      store.js                    route / remote / draft / runtime 四档状态 Reducer 与轻量订阅容器
+      selectors.js                selectWorkingModel（内存实时合模）、下一步指引、风险与门禁纯派生选择器
+      commands.js                 声明式动作表：UI 意图 → 能力 ID → 参数构造 → 等价 space CLI 命令生成
+      draft.js                    工作草稿管理、50 步撤销/重做栈、三元基准锁校验与 localStorage 镜像
+      copy.js                     结构化错误码 / blocker.reason → 设计师大白话文案与恢复引导字典
+      transport.js                全应用唯一 HTTP 客户端（getJson / getText / loadGeometry / runCapability）
+      stream.js                   SSE EventSource 连接管理、断线重连与事件帧归一化
+      route.js                    URL Hash 双向解析与序列化（#/:mode/... 全状态深链）
+      locate.js                   跨模态空间定位：handle / roomId / issue / cameraId → 2D 包围盒 & 3D 视点
+    shell/                        五区光桌固定外壳层
+      AppShell.jsx                五区 CSS Grid 容器 + 将 UI 意图映射到 controller 动作表（299 行）
+      TopModeBar.jsx              三阶工作模式切换（原始房况 / 方案设计 / 出图交付）+ 跟随终端开关 + 主按钮
+      LineageRail.jsx             左轨：当前房况底图卡、方案与稿次手风琴树、固定视角与图纸入口
+      InspectorPane.jsx           全局唯一右检视栏：下一步建议卡 + Baseline Portal 插槽 / 设计三页签切换
+      inspector/
+        OverviewTab.jsx           方案概览 / 选中构件详情与改造依据编辑页签
+        ChecksAndChangesTabs.jsx  检查问题定位页签 + 改动摘要与等价 CLI 命令复制页签
+      CliDock.jsx                 全局底栏：SSE 实时连接灯、作业进度条、最新产物预览胶囊与运行记录抽屉
+      RebaseModal.jsx             跨房况底图（d1 → d2）变基预演与冲突确认弹窗
+    modes/                        三阶工作模式组装层
+      BaselineMode.jsx            ① 原始房况模式：切换标注画布、待核房况清单与几何索引
+      baseline/
+        SurveyChecklist.jsx       逐项确认参数与判无效面板（强制填写实测依据）
+        GeometryIndex.jsx         只读几何索引覆盖率核查面板
+      DesignMode.jsx              ② 方案设计模式：挂载 ViewportHost 与浮动精调保存胶囊
+      DeliverMode.jsx             ③ 出图交付模式：三关门禁清点看板、缺项一键跳修、交付包与单页快照签发
+    canvas2d/                     跨模式共享 2D 渲染底座
+      PlanCanvas.jsx              ResizeObserver 自适应尺寸测量 + L0/L1 双层高分屏 Canvas 受控宿主
+      camera.js                   毫米坐标 ↔ 屏幕像素正交相机变换、缩放夹持与自适应取景
+      payload-ops.js              方案草稿纯函数操作（点墙拆留、新增隔墙、家具摆放移动、相机落位）
+      layers/
+        underlay.js               L0 栅格底图矩阵配准与透明度绘制
+        cad-entities.js           L1 CAD 原始折线绘制与视口 LOD 降级
+        room-labels.js            房间色块、避让家具的房间名/净面积排版与开洞辅助绘制
+    views/                        方案设计五大受控视口（严禁私自 fetch 或写 localStorage）
+      ViewportHost.jsx            五模态切换宿主；通过 lazy import() 按需加载 Stage3DView 与 SplitSyncView
+      shared/
+        pick.js                   像素容差拾取、重叠构件循环点选与矩形框选求交
+        rulers.jsx                毫米级自适应顶部/左侧标尺、比例尺与指北针
+      plan2d/
+        Plan2DView.jsx            2D 方案平面主视图（组合 PlanCanvas、PlanToolbar、use-plan-layers 与 SVG 交互层）
+        PlanToolbar.jsx           平面图层胶囊、精调工具条与框选批量操作栏
+        use-plan-layers.js        通过 core/transport 按视口范围拉取底图与 CAD 折线的受控资源 Hook
+        draw.js                   保留墙/拆除斜影墙/新建墙、柱、门窗、定制柜与动线包络绘制（499 行）
+        overlay.jsx               L2 SVG 交互层：悬停光带、选中手柄、阻断红环、门弧穿透、机位视锥与 CLI 脉冲环
+      stage3d/
+        singleton.js              全局唯一 WebGLRenderer + Scene + OrbitControls 实例池与跨容器 DOM 迁移守卫
+        Stage3DView.jsx           3D 白模控制条（剖低鸟瞰 / 全高 / 多层爆炸 / 人眼漫游 / 拆改幽灵开关 / 深化 GLB）
+      split/
+        SplitSyncView.jsx         左 Plan2DView + 右 Stage3DView 同屏联动（共享选中态、悬停与机位拖拽）
+      compare/
+        CompareView.jsx           跨稿/跨方案同步双相机对比（并排 | 差集叠图）+ 房间净面积/拆砌墙工程量得失表
+      gallery/
+        SheetViewer.jsx           确定性施工图 SVG 预览器（按 LAYERS 独立开关图层、缩放、溯源哈希链）
+        GeometryLockView.jsx      表现图画廊 +「几何锁」核验器（白模固定机位底图 vs 效果图左右卷帘与叠透比对）
+    canvas/                       原始房况专用标注画布（右抽屉经 Portal 注入全局 InspectorPane）
+      editor.jsx                  标注交互状态机（连续画墙、键入毫米长度、画柱、门窗开洞、待确认标记）
+      use-canvas-resources.js     数据集模型、未识别队列、底图校准与标注草稿持久化 Hook
+      toolbar.jsx                 顶栏、左侧工具轨、内联长度/标记浮层、右检视抽屉与底部状态栏
+      render-canvas.js            标注态底图与未归类图元绘制
+      overlay.jsx                 标注态 SVG 构件层、门开启弧热区、吸附十字与草稿控制柄
+      properties.jsx / queue.jsx / layers.jsx / shortcuts.js / camera.js
+```
+
+**分层铁律（由 `tests/studio-arch.test.mjs` 自动化静态拦截，当前豁免数 = `0`）**：
+1. **单向依赖，严禁反向引用**：`core/**` 严禁引用 `preact`、`.jsx` 或任何上层目录；`views/**` 与 `canvas2d/**` 严禁引用 `shell/**`、`modes/**` 或 `core/controller.js`。
+2. **网络与存储唯一收口**：全前端仅 `core/transport.js` 可调用 `fetch`，仅 `core/stream.js` 可创建 `EventSource`；`views/**` 与 `canvas2d/**` 严禁私自发请求或读写 `localStorage`。
+3. **几何与业务纯逻辑唯一下沉**：面积（`ringArea`）、标高（`resolveLevels`）、合模（`mergeDesign`）、对比（`diffDesign`）、吸附（`snapping`）一律引自 `src/domain/**`。
+4. **单 WebGL 实例与按需分包**：DOM 中最多存在 1 个 `<canvas data-webgl="stage3d">`；`three` 仅存在于异步 chunk 中，首屏纯 2D 模式零加载。
+5. **内部零过度防御与单文件体积上限**：禁止 `action.data ?? action.payload` 双键名猜测、禁止非 IO 边界静默裸 `catch {}`、`src/studio/app/**` 与 `src/server/studio/**` 任意单文件行数 `< 600` 行。
 
 ---
 
-## 3. 四档状态模型与草稿-CLI 协同协议
+## 3. 四档状态、纯控制器编排与 CLI 协同协议
 
-### 3.1 四档状态划分
+### 3.1 数据流与实时协同时序图
+
+```mermaid
+sequenceDiagram
+  autonumber
+  actor User as 设计师 (浏览器)
+  participant UI as Shell / Modes / Views
+  participant Ctrl as core/controller + store
+  participant BFF as server/studio (BFF + StreamHub)
+  participant Core as L3 runCapability + L2 Store
+  actor CLI as 终端 CLI / AI Agent
+
+  Note over User,BFF: 1. 路由驱动并行预取与按 seq 读缓存 (视口零私自请求)
+  User->>Ctrl: 导航 #/design/a/2/compare/b/1
+  Ctrl->>BFF: 并行 GET /api/design + /api/diff + 右侧 /api/model (AbortController 防竞态)
+  BFF-->>Ctrl: 命中 (seq, registryStamp) 内存快照或实时合模返回
+  Ctrl->>UI: 原子派发 store.remote，纯 Props 驱动双视口同步渲染
+
+  Note over User,Core: 2. 本地草稿同源实时预览与唯一写入口提交
+  User->>UI: 点墙拆留 / 新砌隔墙 / 拖摆家具
+  UI->>Ctrl: onDraftMutate 更新 store.draft (50 步撤销栈 + localStorage 镜像)
+  Ctrl->>UI: selectors 调纯函数 domain/mergeDesign 零 IO 合成 2D/3D 即时态
+  User->>Ctrl: 点击「存为新稿」
+  Ctrl->>BFF: POST /api/run (commands.js 构造 design.patch + 三元基准锁)
+  BFF->>Core: 校验基准哈希 → 原子写 003.json → 追加 .space/events.jsonl
+  Core-->>Ctrl: 成功返回 {ok:true, data}；失败保留结构化 {code, details} 查 copy.js 白话字典
+
+  Note over User,CLI: 3. 终端 CLI 并发执行、共享 Watcher 扇出与脏草稿隔离
+  CLI->>Core: 执行 space render colorplan 或 space design patch
+  Core->>BFF: 写入 .space/jobs/active.jsonl 与 .space/events.jsonl
+  BFF-->>Ctrl: StreamHub 单实例 fs.watch 扇出 SSE (job 进度帧 / store 事件帧)
+  alt 本地存在未提交草稿 (draft dirty)
+    Ctrl->>UI: 冻结当前画布绝不冲刷草稿，弹出「上游已更新」变基/对照横幅
+  else 查看态且开启「跟随终端」
+    Ctrl->>BFF: 按新 seq 增量拉取最新模型与产物摘要
+    BFF-->>Ctrl: 返回更新后快照
+    Ctrl->>UI: 平滑切换新稿 + 变更构件播放呼吸脉冲 + 底栏弹出新图纸预览胶囊
+  end
+```
+
+### 3.2 四档状态划分与纯控制器（`core/controller.js`）
+
+所有副作用、异步请求序号保护（`AbortController`）与 `commands.js` 能力执行均集中在无 UI 依赖的 `createStudioController` 中，使 `AppShell.jsx` 退化为纯布局订阅组件：
 
 | 状态档 | 职责 | 存放位置 | 更新触发源 |
 |---|---|---|---|
 | **1. 路由态 `route`** | 当前工作模式、目标数据集、方案、版本号、楼层、呈现模态、对比目标 | `location.hash` ↔ `route.js` | 用户导航，或查看态下 `Follow CLI` 自动推进 |
-| **2. 远端权威快照 `remote`** | 项目概览、数据集与方案谱系树、当前版本合并模型、检查结论、门禁结果 | `store.js` 内存态 | 首屏按需拉取；写操作成功或收到 SSE `store` 事件后**局部精准重取** |
+| **2. 远端权威快照 `remote`** | 项目概览、数据集与方案谱系树、当前合并模型、对比右侧模型 `rightModel` 与 `diff`、检查与门禁结果 | `store.js` 内存态 | **仅 `controller.js` 可写**；首屏/切路由按需并行拉取，收到 SSE `store` 事件后局部重取 |
 | **3. 本地工作草稿 `draft`** | 尚未提交为正式版本的 `payload` 增量、50 步撤销/重做栈、三元基准锁 `base` | `draft.js` + `localStorage` 按版本键隔离 | 仅由用户在「精调态」下的编辑动作修改 |
 | **4. 运行时流态 `runtime`** | SSE 连接状态、项目写锁持有方、活跃 CLI/Agent 作业进度、最近事件流与待预览产物队列 | `store.js` 的 `runtime` 分支 | 由 `stream.js` 接收 `/api/stream` 帧实时驱动 |
 
@@ -115,7 +287,7 @@ src/studio/app/
 #/deliver/:scheme/:seq                               # 例：#/deliver/b/2
 ```
 
-### 3.2 草稿三元基准锁与 `Follow CLI` 冲突隔离状态机
+### 3.3 草稿三元基准锁与 `Follow CLI` 冲突隔离状态机
 
 草稿在创建瞬间锁定三元基准指纹：
 
@@ -140,22 +312,29 @@ base = {
 
 ---
 
-## 4. 服务端接口：四个只读聚合端点 + 一个原生 SSE 实时流
+## 4. 服务端薄 BFF 架构（`src/server/studio/` 五模块）
 
-遵循「写一律走 `POST /api/run`，读走只读聚合端点（不写盘、不改变项目状态）」原则，在 `src/server/studio.mjs` 扩充以下端点：
+遵循「写 100% 走 `POST /api/run`，读走只读聚合端点（不写盘、不改状态）」原则，服务端按职责拆分为 `index / shared / read-model / read-geometry / stream-hub` 五个模块（历史遗留的 `POST /api/components` 专用写路由已彻底移除）：
 
-### 4.1 只读数据端点
+### 4.1 只读聚合端点与按 `seq` 读缓存
 
-| 端点 | 参数 | 返回结构要点 | 职责边界 |
-|---|---|---|---|
-| `GET /api/designs` | `project` | `{datasets:[{id,status,sourcesCount,pendingConfirmations,unrecognizedCount,floors}], schemes:[{scheme,dataset,forkedFrom,versions:[{seq,parent,status,actor,at,usesCount,risk,summary}]}], outputs:{docs:[],renders:[],syncs:[],bundles:[],snapshots:[]}}` | 首屏谱系树一次成型；`summary` 与 `risk` 由服务端读取 payload 用领域纯函数派生 |
-| `GET /api/design` | `project, scheme, seq` | `{version, design, baseHash:{datasetHash,payloadHash}, merge:{applied,rejected}, checks:{passed,issues,byRule,scope}, gate:{confirmable,deliverable,blockers[]}, gaps:[], cliRecipes:{...}}` | 单版本完整决策上下文；调用 `program.check` 与 `doc.check` 纯逻辑给出权威门禁与缺口 |
-| `GET /api/model` | `project, dataset, floor?, scheme?, seq?` | `{schema, datasetId, mergedFrom:{scheme,seq}|null, floors:[{id,name,levels,counts}], floor:{...合并后的单层或全楼层轻量模型}, confidence:{handle:{value,provenance,sourceCount}}, cameras:[]}` | 供 2D 平面与 3D 舞台同源取数；带 `scheme+seq` 时在服务端内存执行 `mergeDesign` 后返回，**不写任何临时文件** |
-| `GET /api/diff` | `project, left, right` | `{kind:'version'|'scheme'|'dataset', geometryDiff:{added,removed,modified}, metricsDiff:{areaByRoom,demolishMm,newWallMm,issueDelta}, payloadDiff:[]}` | 驱动 `CompareView` 与 `d1 ↔ d2` 数据集校正对比；纯调用 `src/domain/` 差异函数 |
+`read-model.mjs` 以 `(projectDir, latestEventSeq, registryStamp)` 为键缓存谱系与合并模型快照——在项目未发生新写入时，前端切换模态或对比视图直接命中内存快照，避免高频重读磁盘与重复计算 SHA-256。
 
-### 4.2 实时协同流：`GET /api/stream?project=`（Server-Sent Events）
+| 端点 | 模块 | 参数 | 返回结构要点 | 职责边界 |
+|---|---|---|---|---|
+| `GET /api/designs` | `read-model.mjs` | `project` | `{datasets:[{id,status,sourcesCount,pendingConfirmations,unrecognizedCount,floors}], schemes:[{scheme,dataset,forkedFrom,versions:[{seq,parent,status,actor,at,usesCount,risk,summary}]}], outputs:{docs:[],renders:[],syncs:[],bundles:[],snapshots:[]}}` | 首屏谱系树一次成型；`summary` 与 `risk` 由领域纯函数派生 |
+| `GET /api/design` | `read-model.mjs` | `project, scheme, seq` | `{version, design, baseHash:{datasetHash,payloadHash}, merge:{applied,rejected}, checks:{passed,issues,byRule,scope}, gate:{confirmable,deliverable,blockers:[{code,reason,docKind?,handles?,message}]}, gaps:[], cliRecipes:{...}}` | 单版本完整决策上下文；`gate.blockers` 带结构化 `code / reason / docKind` 直供 `copy.js` 映射白话 |
+| `GET /api/model` | `read-model.mjs` | `project, dataset, floor?, scheme?, seq?` | `{schema, datasetId, mergedFrom:{scheme,seq}|null, floors:[...], model:{...经 prepareModel 归一化的完整或单层模型}, confidence:{handle:{value,provenance,sourceCount}}, cameras:[]}` | 供 2D 平面与 3D 舞台同源取数；带 `scheme+seq` 时内存执行 `mergeDesign` 返回，**不写任何临时文件** |
+| `GET /api/diff` | `read-model.mjs` | `project, left, right` | `{kind:'version'|'scheme'|'dataset', geometryDiff:{added,removed,modified}, metricsDiff:{areaByRoom,demolishMm,newWallMm,issueDelta}, payloadDiff:[]}` | 驱动 `CompareView` 与 `d1 ↔ d2` 数据集校正对比；纯调用 `src/domain/` 差异函数 |
+| `GET /api/index` · `/api/geometry` | `read-geometry.mjs` | `project, box?, limit?, source?` | 索引统计摘要与视口包围盒裁剪后的分页图元折线（默认上限 3000/5000 条，附 `truncated` 标记） | 首屏零 `source.json` 整包加载；基于 SQLite R-tree 毫秒级查询 |
 
-使用 Node 内置 `http.ServerResponse`（`Content-Type: text/event-stream; charset=utf-8`、`Cache-Control: no-cache`、`Connection: keep-alive`），每 15 秒发送 `: ping\n\n` 保活。服务端对已打开项目的 `.space/` 目录建立轻量监听（`fs.watch` + 80ms 防抖轮询兜底，兼容 macOS/Linux/Windows 原子改名），下发三类标准事件帧：
+### 4.3 唯一写入口与结构化异常穿透：`POST /api/run`
+
+`shared.mjs` 统一承接 `POST /api/run`，调用 `runCapability` 执行已注册能力。捕获 `SpaceError` 或运行异常时，**完整保留结构化字段返回**：`{ok: false, code: e.code || 'E_EXEC_PROCESS', error: e.message, message: e.message, details: e.details || null, logs}`，前端 `transport.js` 直接还原 `err.code` 与 `err.details`，严禁靠正则解析英文报错文本。
+
+### 4.4 单项目共享实时流：`GET /api/stream?project=`（`stream-hub.mjs`）
+
+同一项目无论打开多少个浏览器标签页，`StreamHub` 对该项目的 `.space/` 目录**仅维护 1 个共享 `fs.watch` 监听器**（配低频对账定时器兜底原子改名，最后一个连接断开时自动释放 Watcher），向订阅集合扇出四类标准 SSE 事件帧：
 
 ```text
 event: store
@@ -166,10 +345,13 @@ data: {"schema":"space-job/v1","jobId":"j-8f3a","capability":"render.colorplan",
 
 event: lock
 data: {"locked":true,"pid":48210,"at":"..."}
+
+event: reload
+data: {"at":"..."}
 ```
 
-- 断线恢复：支持浏览器原生 `Last-Event-ID`（对应 `events.jsonl` 的 `seq`），重连后自动补齐断线期间漏掉的 `store` 事件。
-- 安全边界：`project` 参数经同一套项目路径校验；只推送元信息与项目内相对路径，不推送几何大包。
+- **断线恢复**：支持浏览器原生 `Last-Event-ID`（对应 `events.jsonl` 的 `seq`），重连后自动补发断线期间漏掉的 `store` 事件。
+- **开发态热重载**：启动 `space studio --watch` 时，`index.mjs` 开启 `esbuild.context().watch()` 增量重编前端分包并监听 `styles.css`，编译完成后通过 `StreamHub` 广播 `event: reload`，浏览器自动刷新并依托 URL Hash + `localStorage` 草稿无损恢复现场。
 
 ---
 
@@ -212,20 +394,23 @@ data: {"locked":true,"pid":48210,"at":"..."}
 > **为什么本地草稿编辑时能实时看到 2D/3D 变化而不违背“唯一实现”原则？**
 > 因为 `mergeDesign(baseModel, draftPayload)` 是写在 `src/domain/design.mjs` 里的**纯函数**（零 IO）。服务端 `/api/model` 用它算已保存版本，前端在精调态下直接 `import {mergeDesign} from '../../../domain/design.mjs'` 算未保存草稿——**两端跑的是同一行代码**。
 
-### 6.2 二维精密平面（`views/plan2d/`）
+### 6.2 共享 `canvas2d` 底座与二维精密平面（`canvas2d/` + `views/plan2d/`）
 
-| 图层 | 渲染载体 | 内容与性能策略 |
+`<PlanCanvas>` 组件统一管理 `ResizeObserver` 尺寸测量、DPR 高分屏缩放与 L0/L1 双层 `<canvas>`；底层绘制器拆入 `canvas2d/layers/` 供各平面视口复用：
+
+| 图层 | 渲染载体与模块 | 内容与性能策略 |
 |---|---|---|
-| **L0 栅格底图** | `<canvas>` | 可选 `output/cad/underlay.png`（按 `mmPerPx / origin / rotationDeg` 矩阵变换），默认关闭，可调透明度 |
-| **L1 原始图元与空间构件** | `<canvas>` | CAD 视口折线（`/api/geometry?box=`，上限 5000 条）+ 楼板、房间功能色块与净面积、保留墙/拆除斜影墙/新建墙、柱、门窗、活动家具与定制柜、动线净宽包络带；超 6000 节点自动 LOD 降级为包围盒轮廓 |
-| **L2 交互与态势叠加** | `<svg>` | 悬停光带、选中控制柄、框选矩形、低置信琥珀 `?` 标、阻断问题红环、固定机位视锥手柄、CLI 更新呼吸脉冲环；关键元素挂确定性 `data-testid` |
+| **L0 栅格底图** | `<canvas>`（`canvas2d/layers/underlay.js`） | 可选 `output/cad/underlay.png`（按 `mmPerPx / origin / rotationDeg` 矩阵变换），默认关闭，可调透明度 |
+| **L1 图元与空间构件** | `<canvas>`（`cad-entities.js` + `room-labels.js` + `plan2d/draw.js`） | CAD 视口折线（`use-plan-layers.js` 调 `transport.loadGeometry`，上限 3000/5000 条）+ 楼板、房间色块与避让家具的净面积标签、保留墙/拆除斜影墙/新建墙、柱、门窗、活动家具与定制柜、动线净宽包络带；超阈值自动 LOD 降级 |
+| **L2 交互与态势叠加** | `<svg>`（`plan2d/overlay.jsx`） | 悬停光带、选中控制柄、框选矩形、低置信琥珀 `?` 标、阻断问题红环、固定机位视锥手柄、CLI 更新呼吸脉冲环；关键元素挂确定性 `data-testid` |
 
 门窗挖洞线与开启扇弧统一设置 `pointer-events: none`，仅门扇实体线响应门拾取，彻底根治“门洞处墙体点不中”的交互顽疾。
 
-### 6.3 三维空间舞台与单实例 WebGL 守卫（`views/stage3d/`）
+### 6.3 按需分包三维空间舞台与单实例 WebGL 守卫（`views/stage3d/`）
 
-1. **抽离共享几何构建层**：
-   - 将 `src/viewers/white-model/viewer.js` 中“从 `space-model/v1` 数据与 `resolveLevels` 生成楼板、墙体拉伸（含门窗开洞）、栏杆、楼梯及 GLB/体块家具”的纯 Three.js 逻辑提炼为无全局 DOM 副作用的模块（供离线白模打包与 Studio `Stage3DView` 共同调用）。
+1. **共享几何构建层 + 动态分包懒加载**：
+   - `src/viewers/white-model/scene-builder.mjs` 封装“从 `space-model/v1` 数据与 `resolveLevels` 生成楼板、墙体拉伸（含门窗开洞）、栏杆、楼梯及 GLB/体块家具”的纯 Three.js 逻辑（供离线白模打包与 Studio `Stage3DView` 共同调用）；
+   - `ViewportHost.jsx` 通过 `import('./stage3d/Stage3DView.jsx')` 与 `import('./split/SplitSyncView.jsx')` 按需加载 Three.js chunk，使首屏 2D 模式完全免除 3D 引擎解析开销。
 2. **设计版本专属材质语义**：
    - 保留墙体：素白漫反射石膏材质（`#fafaf7`）+ 柔和棱线；
    - **拆除墙体（拆改幽灵开关）**：默认隐藏以展示改造后真实空间，开启「显示拆除对比」时渲染为 22% 透明朱砂红体块 + 虚线棱边，直观审视砸墙前后的视线贯通与梁位关系；
@@ -322,15 +507,22 @@ data: {"locked":true,"pid":48210,"at":"..."}
 | 房间面积、墙长、多边形包围盒 | `src/domain/geometry.mjs`（`ringArea` 等） | 直接 `import` 领域函数，禁止前端用矩形 `w * h` 估算异形房间 |
 | 未识别队列与构件置信度 | `annotation.queue` + `/api/model` 聚合映射 | 按阈值（`< 0.8`）渲染视觉标记，不把 `confidence` 写回模型文件 |
 
-### 8.2 七条硬禁止（评审一票否决）
+### 8.2 七条硬禁止与内部六类标准数据形状（评审与静态扫描红线）
 
-1. **禁止新增专用写接口**（如 `POST /api/design/save`）；所有修改一律走 `POST /api/run`。
+1. **禁止新增专用写接口**（如 `POST /api/design/save` 或已删除的 `/api/components`）；所有修改一律走 `POST /api/run`。
 2. **禁止在前端循环调用能力做批量操作**；框选批量拆改或批量指派必须一次请求原子提交。
 3. **禁止每次微小改动自动刷正式版本号**；连续微调留在工作草稿，显式提交才调 `design.patch`。
 4. **禁止外部 CLI 更新静默冲掉用户未保存草稿**；有草稿时一律走冲突隔离横幅。
 5. **禁止把合并模型写入 `output/` 再读回给三维或出图使用**；一律内存组合，严守生成物不可逆红线。
 6. **禁止同时挂载两个及以上 WebGL 上下文**；`2D·3D` 分屏与 `3D` 全屏共享同一 `WebGLRenderer`。
 7. **禁止在 `src/capabilities/`、`src/server/`、`src/cli/` 中直接调用 `fs.writeFileSync` / `appendFileSync`**；作业进度心跳必须走 `src/store/` 封装。
+
+**边界归一化与内部唯一标准形状（拒绝多别名猜测与静默裸 `catch`）**：
+- **空间模型 `Model`**：统一为经 `prepareModel` 归一化的 `{schema: 'space-model/v1', defaults, floors: Floor[], cameras: Camera[]}`；
+- **平面多边形 `Polygon`**：统一为 `{outer: [x, y][], holes: [x, y][][]}`（不再兼容 `outline` 等猜测键名）；
+- **选中目标 `Selection`**：方案视口统一为 `{kind, id} | null` 单一结构（框选多选仅存在于工具局部 `batchIds`）；
+- **检查与门禁项 `Issue / Blocker`**：统一消费结构化 `{code, reason?, docKind?, severity, target, message}`；
+- **Store Action**：每种 `action.type` 绑定唯一负载字段名，严禁 `action.data ?? action.payload` 双键兜底。
 
 ---
 
@@ -369,13 +561,15 @@ data: {"locked":true,"pid":48210,"at":"..."}
    - 切换 `3D` → `2D·3D` → `2D` 验证全局 WebGL canvas 数量始终 `≤ 1`；
    - 模拟 CLI 写入版本，断言界面自动更新且无未捕获异常；窄屏无横向滚动条。
 
-### 10.2 性能硬指标
+### 10.2 性能与复杂度硬指标
 
-| 指标 | 预算上限 | 保障手段 |
+| 指标 | 预算上限（现行实测） | 保障手段 |
 |---|---|---|
-| 首屏 API 请求数 | `≤ 4`（project + designs + design + 单层 model 摘要） | 聚合只读端点，严禁瀑布式 N+1 拉取 |
-| SSE 事件端到端延迟（CLI 落盘 → 界面响应） | `< 150 ms`（本机回环） | `.space/` 目录监听 + 尾部增量偏移读取（`MAX_TAIL_BYTES`） |
-| 2D 平面平移/缩放帧耗 | `≤ 16 ms`（60fps，五万图元底图） | 双层 Canvas 光栅绘制 + 视口包围盒裁剪 + 6000 节点 LOD 降级 |
+| 首屏 `/app.js` 包体大小 | `< 500 KB`（现行约 **350 KB**） | `esbuild` `splitting: true`，`three` 与 `GLTFLoader` 拆入按需异步 chunk |
+| 单文件代码行数上限 | `< 600` 行（现行全量 `≤ 550` 行） | `tests/studio-arch.test.mjs` 静态扫描零豁免拦截 |
+| 首屏 API 请求数 | `≤ 4`（project + designs + design + 单层 model 摘要） | `core/controller.js` 聚合拉取 + 服务端按 `seq` 读模型缓存 |
+| SSE 事件端到端延迟（CLI 落盘 → 界面响应） | `< 150 ms`（本机回环） | 单项目共享 `StreamHub` `.space/` 监听 + 尾部增量偏移读取（`MAX_TAIL_BYTES`） |
+| 2D 平面平移/缩放帧耗 | `≤ 16 ms`（60fps，五万图元底图） | `<PlanCanvas>` 双层 Canvas 光栅绘制 + 视口包围盒裁剪 + LOD 降级 |
 | 框选 200 个构件求交耗时 | `≤ 25 ms` | 包围盒粗筛后再做线段精确距离计算 |
 | 3D 白模切换方案版本重建耗时 | `≤ 80 ms`（单套住宅规模） | 复用材质池与 GLB 缓存池（`glbCache`），仅重建变化楼层几何 |
 

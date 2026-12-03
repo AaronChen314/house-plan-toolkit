@@ -21,56 +21,40 @@
 
 ```mermaid
 flowchart TB
-  subgraph L6[L6 宿主]
-    CLI[CLI 批处理 与 CI]
-    UI[工作台 交互]
+  subgraph HOST ["L6 宿主层 (只做交互与编排，不写业务规则)"]
+    CLI["CLI 宿主 · bin/space.mjs + src/cli/"]
+    S_UI["Studio 前端 · src/studio/app/{core,shell,modes}/"]
+    S_BFF["Studio 服务端 BFF · src/server/studio/{index,read-model,read-geometry,stream-hub,shared}.mjs"]
   end
-  subgraph L4[L4 运行时]
-    Q[作业队列]
-    LK[项目锁]
-    WK[跨语言 worker]
+
+  subgraph VIEW ["L5 共享只读视图层 (纯归一化输入，零存储读写)"]
+    V_2D["Studio 2D 引擎 · src/studio/app/{canvas2d,views,canvas}/"]
+    V_3D["3D 白模构建与懒加载单例 · src/viewers/white-model/ + views/stage3d/"]
   end
-  subgraph L5[L5 视图 共享只读]
-    VW[平面 3D 报告]
+
+  subgraph EXEC ["L4 运行时与 L3 能力层 (唯一业务动作编排)"]
+    CAP["L3 能力注册表 · src/capabilities/ (30 已实现 + 3 计划契约)"]
+    RT["L4 运行时原语 · 项目写锁 (.space/write.lock) · 进度流 (.space/jobs/) · 子进程桥"]
   end
-  subgraph L3[L3 能力]
-    CAP[能力 run]
+
+  subgraph DATA ["L2 存储与派生索引层 (唯一写入入口)"]
+    ST["ProjectStore · src/store/ (原子写 · 基准哈希乐观锁 · 内容寻址 artifact · events.jsonl)"]
+    IDX["SQLite 派生索引 · src/indexer/ (R-tree 包围盒 · 推导图投影 · 解析缓存 · 全局只读摘要)"]
   end
-  subgraph L2[L2 存储 唯一写入入口]
-    PS[ProjectStore]
-    IDX[SQLite 索引]
-    ART[artifact 缓存]
-    GR[推导图]
-    EV[事件日志]
+
+  subgraph PURE ["L1 领域纯函数与 L0 契约底座"]
+    DOM["L1 领域层 · src/domain/ (几何 · 竖向 · mergeDesign · diffDesign · 吸附 · 规则检查)"]
+    CT["L0 契约层 · src/contracts/ + schemas/ (Schema · 能力签名 · 存储端口 · SSE/Job 帧 · 错误码)"]
   end
-  subgraph L1[L1 领域 纯函数]
-    DOM[几何 校验 影响分析]
-  end
-  subgraph L0[L0 契约 五个端口]
-    CT[数据 schema 能力契约 存储接口 传输 错误码]
-  end
-  CLI --> Q
-  UI --> Q
-  CLI --> VW
-  UI --> VW
-  Q --> CAP
-  Q --> PS
-  Q --> LK
-  CAP --> PS
-  CAP --> DOM
-  PS --> DOM
-  VW --> DOM
-  PS --> IDX
-  PS --> ART
-  PS --> GR
-  PS --> EV
-  WK --> CAP
-  CAP -.-> CT
-  PS -.-> CT
-  VW -.-> CT
-  Q -.-> CT
-  CLI -.-> CT
-  UI -.-> CT
+
+  CLI --> CAP & V_3D
+  S_UI --> V_2D & V_3D
+  S_UI <-->|"REST 只读聚合 + POST /api/run + SSE 实时流"| S_BFF
+  S_BFF --> CAP & ST & IDX & DOM
+  V_2D & V_3D --> DOM
+  CAP --> RT & ST & IDX & DOM
+  ST & IDX --> DOM
+  CLI & S_UI & S_BFF & V_2D & CAP & ST -.-> CT
 ```
 
 ### L0 契约
@@ -167,8 +151,8 @@ flowchart TB
 两个宿主各有封装与特有能力，但都只做交互与编排。
 
 - CLI：参数与命令、批处理、CI 退出码、JSON 输出、脚本组合；独有能力是初始化、环境自检、版本锁、发布审计、索引重建。
-- 工作台：项目树、表单、进度与日志、对比与确认流程；独有能力是视口取数、逐项确认、并排对照。
-- 共同红线：不直连存储写、不在宿主里实现业务规则、不为同一操作写两套实现。
+- 工作台（Studio）：围绕「原始房况 → 方案设计 → 出图交付」组织的五区光桌，拆分为**服务端薄 BFF**（`src/server/studio/`：只读聚合查询、按事件 `seq` 读缓存、单项目共享 `StreamHub` SSE、esbuild 按需分包与 `--watch` 热重载、以及唯一写入口 `POST /api/run`）与**前端单向分层应用**（`src/studio/app/`：零 DOM 的 `core/controller + store + selectors` 内核 → `shell + modes` 五区编排 → `canvas2d + views` 纯受控视口，Three.js 3D 舞台按需动态分包懒加载）。完整模块与时序见 [设计工作台技术架构](design-studio-tech.md)。
+- 共同红线：不直连存储写、不在宿主里实现业务规则、不为同一操作写两套实现。Studio 的分层依赖、视口零私自请求、内部零过度防御与单文件 `< 600` 行上限由 `tests/studio-arch.test.mjs` 静态扫描强制守卫。
 
 验收方式：同一能力在两端产出一致；宿主里被识别出的业务规则必须下沉。
 
@@ -350,19 +334,19 @@ CREATE TABLE event (
 
 为什么文件与索引并存：几何解析慢、体积大、查询多，适合索引；确认记录与设计版本需要人读、diff、交付，适合文件。把两者混在一起，任何一边都会变差。
 
-## 实现状态（0.7.x）
+## 实现状态（0.8.x）
 
 设计目标与当前实现的差距集中在这里，避免把「设计过」当成「做过」。
 
 | 层 | 状态 |
 |---|---|
-| L0 契约 | 已落地：13 个模块、17 份 schema 登记、22 个错误码 |
-| L1 领域 | 已落地：几何、竖向、模型校验、推导图与影响面、数据集差异、规则检查、图面渲染与投影 |
-| L2 存储 | 已落地：唯一写入口、原子写、基准哈希、事件日志、内容寻址、交付清单；项目内索引与项目外全局摘要 |
-| L3 能力 | 22 个已实现；3 个只有契约（`doc.mep`、`doc.furniture`、`render.interior`） |
-| L4 运行时 | **部分**：项目写锁、串行写入、外部进程同步调用；作业队列、worker 协议、取消与超时回收仍只有契约（`src/contracts/transport.mjs`） |
-| L5 视图 | 已落地：平面核对、白模、源图核对、交付包离线清单页与快照 |
-| L6 宿主 | 已落地：CLI（34 条命令 + 通用能力门面）与本地工作台（标注画布、视口取数、确认清单、几何索引） |
+| L0 契约 | 已落地：能力、空间模型、设计增量 `space-design-payload/v1`、施工图、渲染机位、存储、传输事件帧与错误码 |
+| L1 领域 | 已落地：几何、竖向、模型校验、推导图与影响面、数据集差异、`mergeDesign / diffDesign`、正交吸附、规则检查、图面渲染与投影 |
+| L2 存储 | 已落地：唯一写入口、原子写、基准哈希乐观锁、事件日志、派生作业进度 `.space/jobs/`、内容寻址、交付清单；项目内 R-tree 索引与跨项目只读全局摘要 |
+| L3 能力 | **30 个已实现**；3 个只有契约（`doc.mep`、`doc.furniture`、`render.interior`） |
+| L4 运行时 | **部分**：项目写锁串行化、`ctx.progress` 实时进度帧、`space-worker/v1` 子进程进度转发已落地；跨进程后台队列与超时取消仍保留契约按需演进 |
+| L5 视图 | 已落地：共享 `canvas2d` 双层画布底座、白模 `scene-builder` 与按需分包单例 WebGL 舞台、双稿同步对比、确定性施工图 SVG 预览、效果图几何锁卷帘核验、离线交付快照 |
+| L6 宿主 | 已落地：CLI（命令表驱动 + 通用 `cap` 门面）与五区多模态工作台 Studio（5 模块薄 BFF、单项目共享 SSE 流、纯 JS `controller`、零豁免 `studio-arch` 静态守卫） |
 
 ## 验收标准
 

@@ -39,67 +39,71 @@
 
 核心原则：**抽走上帝组件副作用、合并唯一 2D 引擎、按三阶业务域纵切自治插槽、用静态单测锁死单向依赖**。
 
-### 2.1 全局前后端分层与单向依赖图
+### 2.1 全局前后端分层与单向依赖图（已落地现行结构）
 
 ```mermaid
 flowchart TB
-  subgraph Shell ["L4-D 布局外壳层 src/studio/app/shell/ (纯布局 <180行)"]
-    WS["WorkbenchShell.jsx (五区 CSS Grid 容器)"]
-    TB["TopModeBar.jsx · LineageRail.jsx · CliDock.jsx"]
+  subgraph UI ["前端交互与编排层 (src/studio/app/{shell,modes}/)"]
+    SH["shell/AppShell.jsx · 五区光桌网格骨架"]
+    BARS["TopModeBar · LineageRail · CliDock · RebaseModal"]
+    INSP["InspectorPane + inspector/{OverviewTab,ChecksAndChangesTabs}"]
+    MODES["modes/{BaselineMode,DesignMode,DeliverMode} + baseline/{SurveyChecklist,GeometryIndex}"]
   end
 
-  subgraph Features ["L4-C 业务阶段层 src/studio/app/features/ (三阶自治插槽)"]
-    FB["baseline/ 原始房况\n(标注 · 待核清单 · 几何索引)"]
-    FD["design/ 方案设计\n(五模态切换 · 草稿微调 · 方案检视)"]
-    FV["deliver/ 出图交付\n(三关门禁看板 · 离线包与快照导出)"]
+  subgraph VIEW ["受控视口与图形内核层 (零 fetch · 零写盘)"]
+    VHOST["views/ViewportHost.jsx · 五模态切换与懒加载宿主"]
+    C2D["canvas2d/ · PlanCanvas + camera + payload-ops + layers/{underlay,cad-entities,room-labels}"]
+    P2D["views/plan2d/ · Plan2DView + PlanToolbar + use-plan-layers + draw + overlay"]
+    CAN["canvas/ · editor + use-canvas-resources + toolbar + overlay (原始房况标注)"]
+    S3D["views/stage3d/ + split/ · 动态分包懒加载 Three.js 单例 WebGL"]
+    CMP["views/compare/ + gallery/ · CompareView · SheetViewer · GeometryLockView"]
   end
 
-  subgraph Engines ["L4-B 共享视口引擎层 (纯受控渲染 · 禁 fetch · 禁写盘)"]
-    C2D["canvas2d/ 唯一 2D 制图引擎\n(PlanCanvas + 图层管线 + 可插拔 Tool)"]
-    S3D["stage3d/ 唯一 3D 舞台\n(Singleton WebGL + scene-builder)"]
-    CMP["compare/ & gallery/\n(同步双视口对比 · 施工图 SVG · 几何锁拉帘)"]
+  subgraph CORE ["前端纯 JS 内核层 (src/studio/app/core/ · 零 JSX/DOM)"]
+    CTRL["controller.js · 路由预取 · 竞态取消 · 动作编排"]
+    STORE["store.js + selectors.js · 四档状态与纯派生选择器"]
+    CMD["commands.js + draft.js + copy.js · 声明式命令 · 三元锁草稿 · 白话字典"]
+    NET["transport.js + stream.js + route.js + locate.js · 唯一 HTTP/SSE/Hash 通道"]
   end
 
-  subgraph Kernel ["L4-A 前端内核层 src/studio/app/kernel/ (纯 JS · 零 JSX)"]
-    CTRL["controller.js (路由驱动预取 · 防竞态 · 动作编排)"]
-    STR["store.js (route / remote / draft / runtime 四档状态)"]
-    API["api.js (唯一 HTTP 与 SSE 客户端)"]
-    CPY["router.js (Hash 唯一真相) · copy.js (结构化白话字典)"]
+  subgraph BFF ["服务端薄 BFF 层 (src/server/studio/)"]
+    B_IDX["index.mjs · HTTP 路由 · esbuild 分包与 --watch 热重载"]
+    B_MOD["read-model.mjs · 谱系/合模/门禁只读聚合 (按 seq 缓存)"]
+    B_GEO["read-geometry.mjs · SQLite R-tree 视口分页取图元"]
+    B_HUB["stream-hub.mjs · 单项目共享 fs.watch 与 SSE 扇出广播"]
+    B_SH["shared.mjs · 路径守卫 · 结构化 SpaceError 直透 · 100% POST /api/run"]
   end
 
-  subgraph Shared ["L0-L1 跨端共享契约与纯函数层"]
-    DOM["src/contracts/ + src/domain/\n(mergeDesign · diffDesign · snapping · geometry · checks)"]
+  subgraph LOWER ["跨宿主共享底层 (L0 契约 — L3 能力)"]
+    DOM["L1 src/domain/ + L0 src/contracts/ · mergeDesign · diffDesign · snapping · checks"]
+    CAP["L3 src/capabilities/ + L2 src/store/ + src/indexer/ · 唯一写入口与事件流"]
   end
 
-  subgraph Server ["L4-S 服务端薄 BFF 层 src/server/studio/"]
-    S_IDX["index.mjs (静态服务 · esbuild 分包与 --watch)"]
-    S_MOD["read-model.mjs (谱系/版本/合模查询 · 按 seq 快照缓存)"]
-    S_GEO["read-geometry.mjs (SQLite R-tree 视口图元与几何)"]
-    S_SSE["stream-hub.mjs (单项目共享 Watcher · SSE 扇出广播)"]
-    S_RUN["POST /api/run (100% 唯一写入口 → L3 runCapability)"]
-  end
-
-  WS --> TB
-  WS --> FB & FD & FV
-  FB --> C2D
-  FD --> C2D & S3D & CMP
-  CMP --> C2D
-  FB & FD & FV --> CTRL & STR & CPY
-  CTRL --> STR & API & CPY
-  C2D & S3D & CTRL --> DOM
-  API --> S_IDX & S_MOD & S_GEO & S_SSE & S_RUN
-  S_MOD & S_GEO --> DOM
+  SH --> BARS & INSP & MODES
+  MODES --> VHOST & CAN
+  CAN -.->|"createPortal 注入右栏插槽"| INSP
+  VHOST --> P2D & CMP
+  VHOST -.->|"dynamic import() 按需加载"| S3D
+  P2D & CMP --> C2D
+  CAN --> C2D
+  SH & MODES & INSP --> CTRL & STORE & CMD
+  CTRL --> STORE & CMD & NET
+  C2D & P2D & S3D & CTRL --> DOM
+  NET --> B_IDX & B_MOD & B_GEO & B_HUB & B_SH
+  B_IDX --> B_MOD & B_GEO & B_HUB & B_SH
+  B_MOD & B_GEO --> DOM & CAP
+  B_SH --> CAP
 ```
 
-### 2.2 分层职责与禁止项对照表
+### 2.2 分层职责与禁止项对照表（现行路径）
 
-| 层 | 目录 | 允许依赖 | 核心职责 | 严禁出现的行为（静态扫描拦截） |
+| 层 | 现行目录 | 允许依赖 | 核心职责 | 严禁出现的行为（`studio-arch.test.mjs` 拦截） |
 |---|---|---|---|---|
-| **L4-D 布局外壳** | `src/studio/app/shell/` | `features/*`, `kernel/*` | 五区 CSS Grid 排布、左右栏/底坞折叠、挂载当前路由激活的 `Feature` 三插槽 | 禁 `fetch/getJson`、禁拼装能力参数、禁写业务状态判断 |
-| **L4-C 业务阶段** | `src/studio/app/features/{baseline,design,deliver}/` | `canvas2d/`, `stage3d/`, `compare/`, `gallery/`, `kernel/*`, `domain/*` | 按阶段组装 `{Toolbar, Stage, Inspector}` 三件套，把 `store` 数据与 `controller` 意图回调绑定到共享视口 | 禁绕过 `controller` 直接发请求、禁手写几何/面积/规则判断、禁正则抠报错文本 |
-| **L4-B 视口引擎** | `src/studio/app/{canvas2d,stage3d,compare,gallery}/` | `domain/*`, `contracts/*`, `viewers/white-model/scene-builder.mjs` | 纯受控渲染（2D 双层 Canvas + SVG、3D 单例 WebGL、SVG 图纸与卷帘），仅通过回调上报拾取与草稿变更意图 | **严禁 `import` `kernel/api` 或 `kernel/store`**、严禁 `fetch`、严禁读写 `localStorage` |
-| **L4-A 前端内核** | `src/studio/app/kernel/` | `domain/*`, `contracts/*` | 唯一网络与 SSE 通道、Hash 路由同步、路由驱动预取与防竞态取消、声明式能力调用、四档状态与结构化白话映射 | **零 JSX / 零 DOM 渲染依赖**（必须在纯 Node `node --test` 环境直接运行） |
-| **L4-S 服务端 BFF** | `src/server/studio/` | `capabilities/*`, `store/*`, `indexer/*`, `domain/*`, `contracts/*` | 静态资源与热更新、只读聚合查询（按 `events.jsonl` `seq` 缓存）、单项目共享 SSE 广播、转发 `POST /api/run` | 严禁新增 `/api/run` 以外的任何写接口、严禁绕过 `store` 写文件 |
+| **L4-D 布局外壳** | `src/studio/app/shell/`（含 `inspector/*`） | `modes/*`, `core/*` | 五区 CSS Grid 排布、左右栏/底坞折叠、提供 `#studio-baseline-inspector-slot` 全局右检视栏插槽 | 禁 `fetch/getJson`、禁拼装能力参数、单文件 `< 600` 行 |
+| **L4-C 业务阶段** | `src/studio/app/modes/`（含 `baseline/*`） | `views/*`, `canvas/*`, `core/*`, `domain/*` | 按阶段组织原始房况、方案设计与出图交付视图，绑定 `controller` 意图回调 | 禁绕过 `controller/transport` 裸发请求、禁手写几何规则、禁正则抠报错文本 |
+| **L4-B 视口与 2D 引擎** | `src/studio/app/{canvas2d,views}/` | `domain/*`, `contracts/*`, `core/transport.js`（仅资源 Hook）, `viewers/white-model/scene-builder.mjs` | 受控 2D 双层 `<PlanCanvas>` + SVG 交互层、按需懒加载单例 WebGL、双视口对比、施工图 SVG 与卷帘核验 | **`views/**` 与 `canvas2d/**` 严禁 `fetch`、严禁 `import` `shell / modes / controller`**、严禁写 `localStorage` |
+| **L4-A 前端内核** | `src/studio/app/core/` | `domain/*`, `contracts/*` | 唯一网络与 SSE 通道、Hash 路由同步、`controller` 并行预取与防竞态取消、声明式 `commands`、四档 `store + selectors` 与 `copy` 白话字典 | **零 Preact / 零 JSX / 零 DOM 渲染依赖**（直接在 Node `node --test` 运行） |
+| **L4-S 服务端 BFF** | `src/server/studio/` | `capabilities/*`, `store/*`, `indexer/*`, `domain/*`, `contracts/*` | 分包静态服务与 `--watch` 热重载、按 `seq` 缓存的只读聚合查询、单项目共享 `StreamHub` SSE、转发 `POST /api/run` | 严禁新增 `/api/run` 以外的任何写接口、严禁绕过 `store` 写文件 |
 
 ---
 
@@ -290,25 +294,18 @@ export const exampleTool = {
 
 ---
 
-## 4. 新旧目录与文件迁移映射总表
+## 4. 新旧目录与模块落地映射总表（M7 → M7.5 实际落点）
 
-| 现有路径（重构前） | 目标路径（重构后） | 处置动作 |
+| 重构前路径（M7 初版） | 落地后现行路径（M7.5） | 实际处置结果 |
 |---|---|---|
-| `src/server/studio.mjs` + `src/server/studio-api.mjs` | `src/server/studio/{index,read-model,read-geometry,stream-hub}.mjs`（原 `src/server/studio.mjs` 仅留 5 行兼容重导出 `startStudio`） | **拆平重组**（删 `/api/components`，补结构化 `code` 与共享 Watcher） |
-| `src/studio/app/core/transport.js` + `core/stream.js` + `canvas/api.js` | `src/studio/app/kernel/api.js` | **三合一**（唯一 HTTP + SSE 客户端，删除 `canvas/api.js`） |
-| `src/studio/app/core/route.js` | `src/studio/app/kernel/router.js` | **迁入** |
-| `src/studio/app/core/{store,draft}.js` | `src/studio/app/kernel/{store,draft}.js` | **迁入瘦身**（清掉 `store.ui` 与视口重复开关，统一 `trace / design` 草稿外壳） |
-| `src/studio/app/core/commands.js` + `AppShell.jsx` 内手写动作函数 | `src/studio/app/kernel/{commands,controller}.js` | **收口**（所有写能力调用必须经 `commands.js` 参数构造器，清空 `AppShell` 内手写拼参） |
-| `src/studio/app/core/copy.js` + 各组件散落的 `datasetName / scrubInternal` | `src/studio/app/kernel/copy.js` | **归一**（删除 3 处重复 helper 与 `DeliverMode` 正则抠字） |
-| `src/studio/app/core/locate.js` | `src/studio/app/kernel/locate.js` | **迁入** |
-| `src/studio/app/canvas/camera.js` + `views/shared/{pick.js,rulers.jsx}` | `src/studio/app/canvas2d/{camera.js,pick.js,rulers.jsx}` | **合流底座** |
-| `src/studio/app/canvas/render-canvas.js` + `views/plan2d/draw.js` | `src/studio/app/canvas2d/layers/{underlay,cad-entities,space-model,design-overlay}.js` | **按图层拆薄合并**（每个图层绘制器 `< 300` 行，消除双份绘制代码） |
-| `src/studio/app/canvas/{editor.jsx,overlay.jsx,shortcuts.js}` + `views/plan2d/{Plan2DView.jsx,overlay.jsx}` | `src/studio/app/canvas2d/{PlanCanvas.jsx,OverlaySvg.jsx}` + `canvas2d/tools/{trace-tools,design-tools}.js` | **合流唯一 2D 舞台**（退役整个旧 `src/studio/app/canvas/` 目录） |
-| `src/studio/app/canvas/{properties,queue,layers}.jsx` + `modes/BaselineMode.jsx` | `src/studio/app/features/baseline/{index,BaselineStage,BaselineInspector,SurveyChecklist,GeometryIndex}.jsx` | **去套娃重装**（原画布内置右抽屉变为 `BaselineInspector` 注入全局右栏） |
-| `src/studio/app/modes/DesignMode.jsx` + `views/ViewportHost.jsx` + `shell/InspectorPane.jsx` | `src/studio/app/features/design/{index,DesignToolbar,DesignStage,DesignInspector}.jsx` | **压平**（删除 `renderViewport` 插槽与 `ViewportHost` 中间转发壳，直接组合视口） |
-| `src/studio/app/modes/DeliverMode.jsx` | `src/studio/app/features/deliver/{index,DeliverStage,DeliverInspector}.jsx` | **迁入**（改读结构化 `blocker.code`） |
-| `src/studio/app/views/{stage3d,split,compare,gallery}/*` | `src/studio/app/{stage3d,compare,gallery}/*` | **平迁保留**（动态 `import()` 懒加载 `stage3d`） |
-| `src/studio/app/shell/{AppShell,TopModeBar,LineageRail,CliDock,RebaseModal}.jsx` | `src/studio/app/shell/{WorkbenchShell,TopModeBar,LineageRail,CliDock,RebaseModal}.jsx` | **极薄化**（`WorkbenchShell.jsx` 压至 `< 180` 行纯布局） |
+| `src/server/studio.mjs` + `src/server/studio-api.mjs`（1086 行） | `src/server/studio/{index,shared,read-model,read-geometry,stream-hub}.mjs`（`src/server/studio.mjs` 仅留 2 行重导出） | **五模块拆平**（删 `/api/components`，补结构化 `code`、按 `seq` 缓存、单项目共享 Watcher 与 `--watch`） |
+| `src/studio/app/core/transport.js` + `canvas/api.js` | `src/studio/app/core/transport.js`（102 行）+ `core/stream.js`（105 行） | **删除 `canvas/api.js`**，全前端 HTTP（含 `getJson / getText / loadGeometry`）与 SSE 唯一收口 |
+| `src/studio/app/core/store.js`（852 行） | `src/studio/app/core/{store,selectors}.js`（497 + 318 行） | **拆出纯派生选择器**，移除 `action.data ?? action.payload` 双键猜测与静默 `try/catch` |
+| `AppShell.jsx`（815 行，内含 6 个拉数 `useEffect` 与手工拼参） | `src/studio/app/core/controller.js`（335 行）+ `shell/AppShell.jsx`（299 行） | **抽离零 DOM 纯控制器**（统一路由预取、`compare` 双模型并行取数与 `commands.js` 编排），`AppShell` 瘦身 63% |
+| `shell/InspectorPane.jsx`（742 行） | `shell/InspectorPane.jsx`（198 行）+ `shell/inspector/{OverviewTab,ChecksAndChangesTabs}.jsx` | **按页签拆薄**，并挂载 `#studio-baseline-inspector-slot` 承接原始房况右抽屉，消灭双右栏套娃 |
+| `canvas/camera.js` + `views/plan2d/draw.js`（1214 行）+ `Plan2DView.jsx`（803 行） | `canvas2d/{PlanCanvas.jsx,camera.js,payload-ops.js}` + `canvas2d/layers/{underlay,cad-entities,room-labels}.js` + `views/plan2d/{Plan2DView.jsx,PlanToolbar.jsx,use-plan-layers.js,draw.js}` | **提炼共享 `canvas2d` 内核与双层 `<PlanCanvas>`**，`draw.js` 降至 499 行、`Plan2DView.jsx` 降至 477 行，清零视口私自 `fetch` |
+| `canvas/editor.jsx`（1068 行）+ `modes/BaselineMode.jsx`（495 行） | `canvas/{editor.jsx,use-canvas-resources.js,toolbar.jsx}` + `modes/BaselineMode.jsx`（106 行）+ `modes/baseline/{SurveyChecklist,GeometryIndex}.jsx` | **拆解千行组件**，全量文件压至 `≤ 550` 行 |
+| `views/ViewportHost.jsx` + 单包 `esbuild`（1.59 MB） | `views/ViewportHost.jsx`（动态 `import()` 懒加载 `Stage3DView / SplitSyncView`）+ `esbuild` `splitting: true` | **废除 `renderViewport / renderPlan2D` 插槽透传**，首屏 `/app.js` 降至 **350 KB（−78%）** |
 
 ---
 

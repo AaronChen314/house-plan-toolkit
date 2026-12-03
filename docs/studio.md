@@ -4,9 +4,10 @@
 
 ```sh
 space studio --project my-house/project.json --open
+space studio --project my-house/project.json --watch   # 开发态：增量重编并经 SSE 自动热重载
 ```
 
-只绑定 `127.0.0.1`，默认随机端口；`--port` 可固定端口。前端资源由 esbuild 在启动时打包，无需额外构建步骤。
+只绑定 `127.0.0.1`，默认随机端口；`--port` 可固定端口。前端资源由 esbuild 在启动时启用代码分割（Code Splitting）：首屏 `/app.js` 仅加载轻量 2D 与外壳核心（约 350 KB），切入「三维」或「二三维分屏」时按需动态加载 Three.js 分包。完整前后端架构图与模块边界见 [设计工作台技术架构](design-studio-tech.md)。
 
 ## 界面：五区光桌工作台
 

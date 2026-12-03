@@ -30,7 +30,7 @@ space doctor                   # 逐项确认：Node / Python / 依赖 / 浏览�
 | 读写文件、事件、原子写 | `src/store/`、`src/indexer/` |
 | 一个新操作 | `src/capabilities/<域>.mjs` |
 | 命令、参数、输出 | `src/cli/commands/` + `src/cli/registry.mjs` |
-| 界面 | `src/studio/app/`、`src/server/` |
+| 工作台前端与服务端 BFF | `src/studio/app/`（`core / shell / modes / canvas2d / views / canvas`）、`src/server/studio/` |
 
 ## 加一个能力
 
@@ -86,6 +86,7 @@ node src/checks/bundle.mjs <project.json> <包名>   # 交付包离线打开（�
     - 平时写测试用例只验功能与边界正确性，**禁止在 `tests/*.test.mjs` 里加 `performance.now()` 耗时断言、大规模循环压测或几十 MB 超大载荷**；所有重型性能基准统一归拢到 `src/benchmarks/`（通过 `npm run bench` 统领），**只在收到明确指令或发版前才执行**，不进日常测试与提交流程。
     - 禁止在单测里高频 `spawnSync` / `execFileSync` 拉起 CLI 子进程或重复创建重型脚手架；CLI 命令与参数测试优先使用同进程 `runCli`（`src/cli/dispatch.mjs`），二进制入口只保留极少量轻量冒烟。
 11. **`skills/*/references/` 是生成物**。改 `docs/` 里被 `skills/skills.json` 引用的文件后跑 `npm run skills:build`，不要手改 references。
+12. **Studio 架构与反过度防御红线（`tests/studio-arch.test.mjs` 零豁免卡死）**：`src/studio/app/core/**` 保持纯 JS（禁引 `preact`、`.jsx` 或上层组件）；`views/**` 与 `canvas2d/**` 禁私自 `fetch / getJson`、禁反向引用 `shell / modes / controller`；内部模块禁写 `action.data ?? action.payload` 等双键名兜底与非 IO 边界的静默裸 `catch {}`；`src/studio/app/**` 与 `src/server/studio/**` 单文件行数不得超过 `600` 行。
 
 ## 分支模型（两人开发阶段）
 
