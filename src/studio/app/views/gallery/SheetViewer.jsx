@@ -3,7 +3,7 @@
 import {h, Fragment} from 'preact';
 import {useEffect, useMemo, useRef, useState} from 'preact/hooks';
 import {KIND_LAYERS, LAYERS} from '../../../../contracts/documents.mjs';
-import {fileUrl, runAction} from '../../core/transport.js';
+import {fileUrl, getText, runAction} from '../../core/transport.js';
 
 const SVG_PATHS = /\.svg$/i;
 
@@ -94,13 +94,10 @@ export function SheetViewer(props) {
       return undefined;
     }
     let cancelled = false;
+    const controller = new AbortController();
     setLoading(true);
     setError('');
-    fetch(fileUrl(projectPath, activeFile))
-      .then(async (response) => {
-        if (!response.ok) throw new Error('图纸还没生成或已被移动');
-        return response.text();
-      })
+    getText(fileUrl(projectPath, activeFile), {signal: controller.signal})
       .then((text) => {
         if (cancelled) return;
         setSvg(sanitizeSvg(text));
@@ -109,9 +106,9 @@ export function SheetViewer(props) {
         origViewBoxRef.current = null;
       })
       .catch((err) => {
-        if (cancelled) return;
+        if (cancelled || err?.name === 'AbortError') return;
         setSvg('');
-        setError(err.message || '图纸打不开');
+        setError(err?.status === 404 ? '图纸还没生成或已被移动' : (err?.message || '图纸打不开'));
       })
       .finally(() => {
         if (cancelled) return;
@@ -119,6 +116,7 @@ export function SheetViewer(props) {
       });
     return () => {
       cancelled = true;
+      controller.abort();
     };
   }, [projectPath, activeFile]);
 
