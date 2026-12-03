@@ -189,3 +189,49 @@ export function plainRebaseSummary({applied = [], rejected = []} = {}) {
 
   return {headline, keptText, adjustedItems};
 }
+
+const DOC_KIND_LABELS = {
+  'wall-demolition': '拆改施工图',
+  colorplan: '彩色平面图',
+  mep: '水电点位图',
+  furniture: '定制家具图'
+};
+
+// 图纸种类的大白话名称：未知种类统一叫「配套图纸」，不把底层枚举露给设计师。
+export function docKindLabel(kind) {
+  return DOC_KIND_LABELS[kind] || '配套图纸';
+}
+
+// 底图的大白话名称：只用序号与核实状态说话，不露出底层 id。
+export function describeDatasetLabel(datasets, datasetId) {
+  const list = Array.isArray(datasets) ? datasets : [];
+  if (!datasetId) return '原始房况底图';
+  const index = list.findIndex(item => item?.id === datasetId);
+  if (index < 0) return '原始房况底图';
+  if (index === 0) return '初版竣工图';
+  if (list[index]?.sourcesCount) return '现场复测底图';
+  return `第 ${index + 1} 版房况底图`;
+}
+
+const BLOCKER_REASON_TEXT = {
+  'version-not-confirmed': '本稿还没设为定稿；定稿后才能打包对外交付',
+  'unconfirmed-structure': '有墙体的承重性质还没核实，先到原始房况里逐项确认',
+  'invalid-transition': '本稿当前状态不能直接定稿，先处理检查项',
+  'design-rejected': '有构件在最新底图里已经变化，需要在最新底图上重新指派',
+  'check-error': '方案还有未通过的拆改安全或通行尺寸检查，请先在「检查」里修正'
+};
+
+const BLOCKER_CODE_REASON = {
+  E_DATA_CONFIRM_REQUIRED: 'unconfirmed-structure',
+  'design-rejected': 'design-rejected',
+  E_DATA_RULE: 'check-error'
+};
+
+const BLOCKER_FALLBACK = '本稿还有未满足的交付前条件，可在「检查」里看具体位置';
+
+// 交付前阻断项的大白话：优先读服务端结构化 reason / code，查表直出，不做正则抠字。
+export function blockerLabel(blocker) {
+  const reason = blocker?.reason || BLOCKER_CODE_REASON[blocker?.code] || '';
+  if (reason === 'doc-stale') return `${docKindLabel(blocker?.docKind)}还没更新到本稿，重新生成一次即可`;
+  return BLOCKER_REASON_TEXT[reason] || BLOCKER_FALLBACK;
+}

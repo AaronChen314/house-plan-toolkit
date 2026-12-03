@@ -12,6 +12,7 @@
 | 在图上补画构件、标记未识别内容、未识别清单 | [docs/annotation-canvas.md](docs/annotation-canvas.md) |
 | 设计工作台定位、五区多模态布局、CLI 实时协同与双轨版本方案 | [docs/design-studio.md](docs/design-studio.md) |
 | 设计工作台前端分层、视口宿主、SSE 实时流与契约边界 | [docs/design-studio-tech.md](docs/design-studio-tech.md) |
+| 设计工作台架构收敛、唯一 2D 内核与分波次重构路线图 | [docs/studio-refactor.md](docs/studio-refactor.md) |
 | 改契约、存储或写入路径 | [docs/storage.md](docs/storage.md) |
 | 用打包版 CLI 做回归测试 | [docs/manual-test.md](docs/manual-test.md) |
 

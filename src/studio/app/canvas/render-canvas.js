@@ -1,8 +1,9 @@
 // 底图与 CAD 图元画在 canvas 上：五万图元不能变成 DOM 节点。
 // 构件、草稿、标记、手柄、浮标都在 SVG 叠加层，见 overlay.jsx。
-import {toScreen} from './camera.js';
+import {toScreen} from '../canvas2d/camera.js';
+import {drawCadTexts} from '../canvas2d/layers/cad-entities.js';
+import {drawUnderlayImage} from '../canvas2d/layers/underlay.js';
 import {pointToSegment} from '../../../domain/geometry.mjs';
-import {underlayAffine, underlayPlacement} from '../../../domain/underlay.mjs';
 
 const ENTITY_COLOR = '#6f7d77';
 const UNASSIGNED_COLOR = '#6f7d77';
@@ -52,18 +53,16 @@ export function drawScene(canvas, {view, dpr, underlay, entities, components, la
     ctx.stroke();
   }
 
-  // 底图：按 mmPerPx / origin / rotationDeg 摆位，y 轴翻转在 domain 里算好
+  // 底图：共享底图层负责摆位（y 轴翻转在 domain/underlay 里算好）
   if (layers?.underlay && underlay?.image && underlay?.meta) {
-    const img = underlay.image;
-    const placement = underlayPlacement(underlay.meta, {width: img.naturalWidth, height: img.naturalHeight});
-    if (placement) {
-      const m = underlayAffine(placement, {width: img.naturalWidth, height: img.naturalHeight, view, rect});
-      ctx.save();
-      ctx.globalAlpha = underlay.opacity ?? 0.35;
-      if (m) ctx.setTransform(dpr * m.a, dpr * m.b, dpr * m.c, dpr * m.d, dpr * m.e, dpr * m.f);
-      ctx.drawImage(img, 0, 0);
-      ctx.restore();
-    }
+    drawUnderlayImage(ctx, {
+      view,
+      rect,
+      dpr,
+      image: underlay.image,
+      meta: underlay.meta,
+      opacity: underlay.opacity ?? 0.35
+    });
   }
 
   if (!layers?.entities || !entities?.length) return;
@@ -112,16 +111,9 @@ export function drawScene(canvas, {view, dpr, underlay, entities, components, la
   }
   ctx.globalAlpha = 1;
 
-  // 文字：放大到能看清时再画
+  // 文字：放大到能看清时再画（共享 CAD 文字层，屏幕字号固定不随缩放变形）
   if (view.w < 20_000) {
-    ctx.fillStyle = '#7c8a84';
-    ctx.font = '11px system-ui, sans-serif';
-    ctx.textBaseline = 'middle';
-    for (const e of byId.values()) {
-      if (!e.text || !e.at) continue;
-      const [sx, sy] = toScreen(e.at, view, rect);
-      ctx.fillText(e.text, sx, sy);
-    }
+    drawCadTexts(ctx, {rows: [...byId.values()], project: (p) => toScreen(p, view, rect)});
   }
   ctx.restore();
 

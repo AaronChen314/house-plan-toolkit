@@ -101,6 +101,14 @@ button.danger{border-color:#d8b4b4;color:var(--err)}
   .tool-rail{flex-direction:row;flex-wrap:wrap}
   .drawer-body{max-height:40vh}
 }
+/* 抽屉挂进全局右栏后，舞台独占剩余宽度，不再预留一条 300px 空列 */
+.canvas-body.drawer-external{grid-template-columns:104px minmax(0,1fr)}
+@media (max-width:1100px){
+  .canvas-body.drawer-external{grid-template-columns:84px minmax(0,1fr)}
+}
+@media (max-width:860px){
+  .canvas-body.drawer-external{grid-template-columns:1fr}
+}
 
 
 /* ============================================================================
@@ -1201,6 +1209,45 @@ button.danger{border-color:#d8b4b4;color:var(--err)}
 }
 
 .lt-app .baseline-canvas { min-height: 0; }
+
+/* 标注画布抽屉迁入全局右栏：插槽占满剩余高度，抽屉自己滚动，不再出现第二层边框 */
+.lt-app .baseline-inspector-slot {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.baseline-inspector-slot .canvas-drawer {
+  width: 100%;
+  height: 100%;
+  flex: 1;
+  min-height: 0;
+  border: 0;
+  border-left: none;
+  border-radius: 0;
+  background: transparent;
+}
+
+.baseline-inspector-slot .drawer-tabs {
+  padding: 8px 10px;
+  background: var(--lt-pane);
+  border-bottom: 1px solid var(--lt-line);
+}
+
+.baseline-inspector-slot .drawer-tabs button {
+  padding: 6px 4px;
+  font-size: 12.5px;
+  white-space: nowrap;
+}
+
+.baseline-inspector-slot .drawer-body {
+  max-height: none;
+  flex: 1;
+  min-height: 0;
+  padding: 12px 14px;
+}
 
 .lt-app .panel-block {
   background: var(--lt-surface);

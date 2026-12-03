@@ -1,6 +1,8 @@
 # 设计工作台（v2）分波次并行实现路线图与验收总纲
 
-配套设计规范：[产品与交互架构方案](../design-studio.md) · [前端与协同技术方案](../design-studio-tech.md) · [已落地工作台](../studio.md) · [架构红线](../contributing.md)。
+配套设计规范：[产品与交互架构方案](../design-studio.md) · [前端与协同技术方案](../design-studio-tech.md) · [架构收敛与重构方案](../studio-refactor.md) · [已落地工作台](../studio.md) · [架构红线](../contributing.md)。
+
+> **状态归档**：本目录下的 Wave 0 → Wave 3（M7 功能闭环）已全部落地合入。针对落地后双画布并存、五区套娃与外壳过重的模块化收敛计划（Wave R0 → Wave R4），请直接查阅 **[Studio 架构收敛与重构方案](../studio-refactor.md)**。
 
 本目录将设计工作台（M7 及 M8 预留接口）拆解为 **4 个推进波次（Wave 0 → Wave 3）、共 9 份自包含实现工单（Markdown）**。
 **同一波次内的所有工单在文件边界上 100% 物理隔离（零重叠修改文件）**——你可以把同一波次的多份 MD 同时发给不同的 AI（各自基于上一波次合入后的基准分支建分支或 worktree 开发），完成后直接无冲突合并，交由验收方逐波次验收。

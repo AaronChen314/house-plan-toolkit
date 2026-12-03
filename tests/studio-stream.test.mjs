@@ -184,6 +184,9 @@ test('只读聚合端点：/api/designs、/api/design、/api/model、/api/diff �
 
   const storeBefore = openStore(project);
   storeBefore.rebuild({op: 'test.rebuild'});
+  // output/ 不入 Git：干净检出或 worktree 中需先在临时副本内生成拆改图与彩平图产物
+  await runCapability({project, capability: 'doc.wall-demolition', params: {scheme: 'scheme-a', seq: 1, force: true}});
+  await runCapability({project, capability: 'render.colorplan', params: {scheme: 'scheme-a', seq: 2, force: true}});
   const eventsBefore = readEvents(dir).length;
 
   const studio = await startStudio({project, port: 0});
