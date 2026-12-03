@@ -39,6 +39,23 @@ export async function getJson(url, {fetchImpl = globalThis.fetch, signal, header
   return data;
 }
 
+// 文本读取（SVG / 说明文件等）：非 2xx 一律抛结构化错误，成功只回字符串。
+export async function getText(url, {fetchImpl = globalThis.fetch, signal, headers} = {}) {
+  if (typeof fetchImpl !== 'function') {
+    throw normalizeTransportError({code: 'E_EXEC_DEPENDENCY', message: '当前环境缺少 fetch 实现'});
+  }
+  const response = await fetchImpl(url, {
+    method: 'GET',
+    ...(headers ? {headers} : {}),
+    ...(signal ? {signal} : {})
+  });
+  if (!response.ok) {
+    const data = await response.json().catch(() => ({}));
+    throw normalizeTransportError(data, response.status, `HTTP ${response.status}`);
+  }
+  return response.text();
+}
+
 export async function runAction(project, capability, params = {}, {fetchImpl = globalThis.fetch, signal} = {}) {
   if (typeof fetchImpl !== 'function') {
     throw normalizeTransportError({code: 'E_EXEC_DEPENDENCY', message: '当前环境缺少 fetch 实现'});
