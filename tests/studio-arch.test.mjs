@@ -92,27 +92,17 @@ test('架构守卫：共享视口层禁止反向依赖外壳与模式层、禁�
   assert.deepEqual(offenders, [], '视口层只做纯受控渲染，实时流统一走内核层');
 });
 
-// 只减不增：后续波次把请求搬进内核层后，同步从白名单移除（子集校验）。
-const LEGACY_VIEW_FETCH_EXEMPT = new Set(['src/studio/app/views/plan2d/Plan2DView.jsx', 'src/studio/app/views/gallery/SheetViewer.jsx']);
-
-test('架构守卫：视口组件禁止私自网络请求（迁移白名单只减不增）', () => {
+test('架构守卫：视口组件禁止私自网络请求（零豁免）', () => {
   const files = sourcesOf(...['views', 'canvas2d', 'stage3d', 'compare', 'gallery'].map((n) => path.join(APP, n)));
   assert.ok(files.length > 0, '共享视口层没有任何源码文件');
 
-  const actual = [];
+  const offenders = [];
   for (const abs of files) {
     const text = read(abs);
     const hits = count(text, /\bfetch\s*\(/) + count(text, /\bgetJson\s*\(/);
-    if (hits) actual.push(rel(abs));
+    if (hits) offenders.push(rel(abs));
   }
-  const offenders = actual.filter((name) => !LEGACY_VIEW_FETCH_EXEMPT.has(name));
-  assert.deepEqual(offenders, [], '视口层取数必须经内核层统一通道，禁止新增私自请求');
-
-  // 白名单只为本波次之前的历史文件登记：路径必须在视口层且文件仍然存在。
-  for (const name of LEGACY_VIEW_FETCH_EXEMPT) {
-    assert.ok(name.startsWith('src/studio/app/views/'), `豁免项不在视口层：${name}`);
-    assert.ok(fs.existsSync(path.join(ROOT, name)), `豁免项文件不存在，请移除：${name}`);
-  }
+  assert.deepEqual(offenders, [], '视口层取数必须经内核层统一通道，禁止私自调用 fetch 或 getJson');
 });
 
 test('抽象收敛：canvas 私有传输层已退役，统一走 core/transport.js', () => {
@@ -137,13 +127,7 @@ test('抽象收敛：canvas 私有传输层已退役，统一走 core/transport.
   assert.ok(specifiers(read(resources)).includes('../core/transport.js'), '画布数据侧必须直连统一传输层');
 });
 
-// 波次合并中的历史大文件：R3-A / R3-B 落地后清空此集合，即回到 src/studio/app/** 零豁免。
-const LINE_CAP_PENDING = new Set([
-  'src/studio/app/core/store.js',
-  'src/studio/app/views/plan2d/Plan2DView.jsx'
-]);
-
-test('复杂度警戒：服务端与 Studio 应用单文件不超过 600 行', () => {
+test('复杂度警戒：服务端与 Studio 应用单文件不超过 600 行（零豁免）', () => {
   // src/studio/app/** 涵盖 shell / modes / canvas / canvas2d / core / views。
   const dirs = ['src/server/studio', 'src/studio/app']
     .map((dir) => path.join(ROOT, dir))
@@ -153,22 +137,19 @@ test('复杂度警戒：服务端与 Studio 应用单文件不超过 600 行', (
   const offenders = [];
   for (const abs of dirs.flatMap((dir) => walk(dir, SOURCE))) {
     const name = rel(abs);
-    if (LINE_CAP_PENDING.has(name)) continue;
     const lines = read(abs).split('\n').length;
     if (lines > 600) offenders.push(`${name}（${lines} 行）`);
   }
   assert.deepEqual(offenders, [], '单文件超过 600 行：请拆成职责明确的小模块，避免再长出千行巨型组件');
 });
 
-test('反过度防御：Studio 内部禁止双键名 Action 兼容', () => {
+test('反过度防御：Studio 内部禁止双键名 Action 兼容（零豁免）', () => {
   const files = sourcesOf(APP);
   assert.ok(files.length > 0, 'Studio 应用层没有任何源码文件');
 
   const offenders = [];
   for (const abs of files) {
     const name = rel(abs);
-    // store.js 的边界归一化是 R0-A 的清理对象；此处只卡其余文件不再复制该写法。
-    if (name === 'src/studio/app/core/store.js') continue;
     const hits = count(read(abs), /action\.data\s*\?\?\s*action\.payload/);
     if (hits) offenders.push(`${name}（${hits} 处）`);
   }
