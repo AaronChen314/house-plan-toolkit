@@ -391,14 +391,14 @@ export function CanvasPanel({projectPath, project, activeDataset = '', onDataset
   }
 
   async function submitSave() {
-    if (!await save()) return;
-    setSelection([]); setRubberBoth(null);
+    await save(() => { setSelection([]); setRubberBoth(null); });
   }
 
   async function submitMark() {
-    if (!await saveMark({ring: markInput?.ring, note: markNote, basis: markBasis, guess: markGuess})) return;
-    setMarkInput(null); setMarkNote(''); setMarkBasis(''); setMarkGuess('');
-    setDrawer('queue');
+    await saveMark({
+      ring: markInput?.ring, note: markNote, basis: markBasis, guess: markGuess,
+      onCommitted: () => { setMarkInput(null); setMarkNote(''); setMarkBasis(''); setMarkGuess(''); setDrawer('queue'); }
+    });
   }
 
   function commitLength(raw) {

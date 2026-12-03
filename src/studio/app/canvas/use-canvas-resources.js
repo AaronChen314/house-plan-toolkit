@@ -393,7 +393,7 @@ export function useCanvasResources({projectPath = '', project = null, activeData
   }
 
   // ---------- 标注写入 ----------
-  async function save() {
+  async function save(onCommitted) {
     if (!dataset) { setError('还没有数据集：先运行 space dataset build'); return false; }
     if (!draft.length) { setMessage('没有草稿可保存'); return false; }
     if (!actor.trim()) { setError('先填操作者：人工改动要能追溯'); return false; }
@@ -402,10 +402,11 @@ export function useCanvasResources({projectPath = '', project = null, activeData
       localStorage.setItem(ACTOR_KEY, actor.trim());
       const items = draft.map(d => toTraceItem(d, note.trim())).filter(Boolean);
       const r = await runAction(projectPath, 'annotation.trace', {dataset, floor: floorId, items, actor: actor.trim(), note: note.trim()});
-      setMessage(r.summary);
       setDraft([]);
       pastRef.current = [];
       futureRef.current = [];
+      onCommitted?.();
+      setMessage(r.summary);
       await reloadModel();
       await refreshQueue();
       return true;
@@ -415,7 +416,7 @@ export function useCanvasResources({projectPath = '', project = null, activeData
     } finally { setBusy(false); }
   }
 
-  async function saveMark({ring, note: markNote = '', basis = '', guess = null} = {}) {
+  async function saveMark({ring, note: markNote = '', basis = '', guess = null, onCommitted} = {}) {
     if (!ring) return false;
     if (!dataset) { setError('还没有数据集：先运行 space dataset build'); return false; }
     if (!actor.trim()) { setError('先填操作者'); return false; }
@@ -428,6 +429,7 @@ export function useCanvasResources({projectPath = '', project = null, activeData
         marks: [{floor: floorId, shape: {kind: 'rect', ring}, note: text, guess: guess ? {kind: guess, label: ''} : null}],
         actor: actor.trim(), basis: String(basis || '').trim() || text
       });
+      onCommitted?.();
       setMessage(r.summary);
       await refreshQueue();
       return true;

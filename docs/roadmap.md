@@ -230,16 +230,17 @@
 - **P3 版本级 3D 白模与二三维联动**（已落地）：复用内置 `three` 的单实例 WebGL 舞台（直接消费内存合并模型，含剖低/爆炸/漫游/拆改幽灵对比）与 `2D·3D` 同屏联动、固定机位视锥交互。
 - **P4 方案比选与跨集变基**（已落地）：跨版本/跨方案同步双视口对比与面积/工程量得失表、`d1 → d2` 变基预演与失效重挂。
 
-## M7.5 候选：设计工作台架构收敛与唯一 2D 内核统一
+## M7.5 设计工作台架构收敛与唯一 2D 内核统一 — 已完成
 
 目标：在不改变 M7 产品闭环与不引新依赖的前提下，消除 M6 标注画布与 M7 五区外壳叠加产生的「应用套应用（双右栏/双底栏）、两套 2D 画布重复维护、6 层插槽透传与服务端千行单文件」问题，把 `src/studio` + `src/server` 收敛为边界清晰的单向分层模块。完整架构图、文件迁移映射与并行波次见 [设计工作台架构收敛与重构方案](studio-refactor.md)。
 
-分波次推进（遵循「先去过度防御锁死内部契约，再拆合模块」，每波次独立可合入并保持 `verify` 与 `verify:browser` 全绿）：
+分波次推进结果（遵循「先去过度防御锁死内部契约，再拆合模块」，全程 `verify` 与 `verify:browser` 全绿）：
 
 - [x] **Wave R0（前置脱水：去过度防御与契约锁死，三路并行）**：锁定 `Model / Polygon / Selection / Issue / Action / Props` 6 类内部唯一数据形状，删除 `draw / pick / locate` 多态几何别名与 `store` 双键名兜底；清理纯逻辑层静默裸 `catch {}`、`.jsx` 伪 SSR 判断、`AppShell` 重复默认态与参数暗改；服务端补齐结构化 `error.code / blocker.reason` 直透并删掉 `DeliverMode` 正则抠报错；上线 `tests/studio-arch.test.mjs` 静态守卫。
 - [x] **Wave R1（服务端拆平与前端内核收口，三路并行）**：`studio-api.mjs` 拆为 `index / shared / read-model / read-geometry / stream-hub` 模块，移除 `/api/components` 专用写接口，落地单项目共享 SSE Watcher、按 `seq` 读缓存与 `space studio --watch` 热更新；退役 `canvas/api.js` 归一至 `core/transport.js`，抽离纯 JS `core/controller.js` 接管路由预取（含 `compare` 双模型并行取数）与 `commands.js` 动作编排，将 `AppShell.jsx` 从 815 行压至 299 行；通过全局右栏插槽消除 `Baseline` 双右栏套娃。
 - [x] **Wave R2（共享 `canvas2d` 图层内核、千行组件拆薄与按需分包，三路并行）**：提炼共享 `canvas2d/`（`camera / underlay / cad-entities / room-labels / payload-ops`），将 `plan2d/draw.js` 从 1214 行减至 499 行（Canvas 绘制轨迹逐字节一致）；拆分 `canvas/editor.jsx`（1068 → 550 行）与 `BaselineMode.jsx`（495 → 106 行）并上线单文件 600 行复杂度上限守卫；废除 `renderViewport / renderPlan2D` 插槽透传，开启 `esbuild` 代码分割懒加载 Three.js（首屏 `/app.js` 从 1.59 MB 降至 350 KB，减重 78%）。
-- [ ] **后续深化（可选 R3）**：将标注画布交互工具与方案微调工具进一步封装为同一 `<PlanCanvas>` 组件下的可插拔 `traceTools / designTools` 插件，并清零剩余 2 项视口取数白名单。
+- [x] **Wave R3（选择器拆薄、共享 `<PlanCanvas>` 收口与豁免清零，三路并行）**：从 `core/store.js`（852 → 497 行）拆出纯派生 `core/selectors.js`；补齐 `transport.getText` 并彻底清零 `views/**` 私自 `fetch` 豁免；提炼共享双缓冲 `<PlanCanvas>` 与 `use-plan-layers / PlanToolbar`，将 `Plan2DView.jsx` 从 803 行压至 477 行；将 `InspectorPane.jsx`（742 → 198 行）按三页签拆薄，`src/studio/app/**` 与 `src/server/studio/**` 全量文件 `< 600` 行且 `tests/studio-arch.test.mjs` 历史豁免全部清零。
+- [ ] **远期可选深化**：在需要新增第三类 2D 交互工具时，再将标注画布与方案微调状态机进一步统一为可插拔 `traceTools / designTools` 注册表。
 
 ## M8 远期：深化三维对照、几何锁画廊与工程图种扩展
 
@@ -262,7 +263,6 @@
 | `render.interior` | 需要栅格渲染器（Blender / three 离屏） |
 | 存储实现切换 | 等多人并发需求；与「文件是事实源」的决策冲突，不提前做 |
 | 现有项目迁移 | 属使用者项目目录，仓库内不涉及 |
-| 工作台架构收敛（M7.5） | M7 功能已闭环，待按 Wave R0–R4 拆平服务端、去套娃并合流唯一 `canvas2d` 引擎；见 [Studio 重构方案](studio-refactor.md) |
 | 深化三维与几何锁（M8） | 待接入版本级 `.glb` 同台切换与固定机位底图/效果图实拍比对 |
 
 这张表就是下一步的输入：前两项要的是数据契约决策，第三项要的是技术选型。
