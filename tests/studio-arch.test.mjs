@@ -137,16 +137,25 @@ test('抽象收敛：canvas 私有传输层已退役，统一走 core/transport.
   assert.ok(specifiers(read(resources)).includes('../core/transport.js'), '画布数据侧必须直连统一传输层');
 });
 
-test('复杂度警戒：核心目录单文件不超过 600 行', () => {
-  const dirs = ['src/server/studio', 'src/studio/app/modes', 'src/studio/app/canvas', 'src/studio/app/canvas2d']
+// 波次合并中的历史大文件：R3-A / R3-B 落地后清空此集合，即回到 src/studio/app/** 零豁免。
+const LINE_CAP_PENDING = new Set([
+  'src/studio/app/core/store.js',
+  'src/studio/app/views/plan2d/Plan2DView.jsx'
+]);
+
+test('复杂度警戒：服务端与 Studio 应用单文件不超过 600 行', () => {
+  // src/studio/app/** 涵盖 shell / modes / canvas / canvas2d / core / views。
+  const dirs = ['src/server/studio', 'src/studio/app']
     .map((dir) => path.join(ROOT, dir))
     .filter((dir) => fs.existsSync(dir));
   assert.ok(dirs.length > 0, '核心目录都不存在');
 
   const offenders = [];
   for (const abs of dirs.flatMap((dir) => walk(dir, SOURCE))) {
+    const name = rel(abs);
+    if (LINE_CAP_PENDING.has(name)) continue;
     const lines = read(abs).split('\n').length;
-    if (lines > 600) offenders.push(`${rel(abs)}（${lines} 行）`);
+    if (lines > 600) offenders.push(`${name}（${lines} 行）`);
   }
   assert.deepEqual(offenders, [], '单文件超过 600 行：请拆成职责明确的小模块，避免再长出千行巨型组件');
 });
